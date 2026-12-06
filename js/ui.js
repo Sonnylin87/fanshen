@@ -1,6 +1,7 @@
 import * as G from './game.js';
 import {
   JOBS, STOCKS, SQUARE_INFO, INNER_BOARD, COLORS, AVATARS, LOAN_UNIT, LOAN_PAY, LOAN_CAP_MONTHS,
+  OUTER_BOARD, OUTER_INFO, DREAMS, OUTER_DEALS, OUTER_GOAL, OUTER_RENT,
 } from './cards.js';
 
 const SAVE = 'fanshen-save-v1';
@@ -16,6 +17,8 @@ let visPos = {};         // 棋子畫面上的位置
 let sheet = null;        // 自由行動視窗：'money' | null
 let help = null;         // 名詞解釋
 let stockQty = 1;
+let ringView = null;     // null = 跟著目前玩家；'inner' | 'outer'
+let confetti = 0;        // 撒花的時間戳
 let setup = loadSetup();
 
 // ── 名詞解釋 ────────────────────────────────────────────
@@ -28,15 +31,26 @@ const GLOSSARY = {
   roi: ['年報酬率', '一年的收入 ÷ 你付出的現金（頭期）。例如付 10 萬、每月賺 1,000 → 一年 12,000 → 12%。'],
   etf: ['ETF', '一次買進一籃子股票的基金，在股市交易。高股息 ETF 主打配息，大盤型 ETF 跟著整體股市走。'],
   networth: ['淨資產', '你擁有的東西（現金、股票、房子）扣掉所有負債後剩下的價值。'],
+  outer: ['自由人生', `被動收入 > 支出後就不用再為錢工作，晉升外圈。在外圈擲兩顆骰子，經過收租日領「被動收入 × ${OUTER_RENT.months} + 自由獎金 ${fmt(OUTER_RENT.bonus)}」。獲勝方法二選一：停在夢想格買下自己的夢想，或讓被動收入比晉升時再多 ${fmt(OUTER_GOAL)}。外圈不能借錢，也不會破產。`],
+  score: ['分數', '回合到了還沒人獲勝時，比「淨資產 + 被動收入 × 12」。'],
 };
 
 // ── 存讀檔 ──────────────────────────────────────────────
 function save() { try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) {} }
-function loadGame() { try { return JSON.parse(localStorage.getItem(SAVE)); } catch (e) { return null; } }
+function loadGame() {
+  try {
+    const s = JSON.parse(localStorage.getItem(SAVE));
+    if (s) { // 舊版存檔補欄位
+      s.promo = s.promo || []; s.lastDice = s.lastDice || [];
+      for (const p of s.players) { p.ring = p.ring || 'inner'; p.base = p.base || 0; if (p.dream === undefined) p.dream = null; }
+    }
+    return s;
+  } catch (e) { return null; }
+}
 function loadSetup() {
   try { const x = JSON.parse(localStorage.getItem('fanshen-setup')); if (x && x.rows) return x; } catch (e) {}
   return {
-    count: 2,
+    count: 2, limit: 0,
     rows: [0, 1, 2, 3].map((i) => ({ name: `玩家${i + 1}`, color: COLORS[i], avatar: AVATARS[i], jobId: JOBS[i * 2].id })),
   };
 }
@@ -83,6 +97,9 @@ function renderSetup() {
       ${[1, 2, 3, 4].map((n) => `<button class="${n === setup.count ? 'on' : ''}" data-act="count" data-v="${n}">${n}</button>`).join('')}
     </div>
     <div class="prows">${rows}</div>
+    <div class="count">回合上限 ${q('score')}
+      ${[0, 15, 20, 30].map((n) => `<button class="${n === (setup.limit || 0) ? 'on' : ''}" data-act="limit" data-v="${n}">${n ? n + ' 輪' : '不限'}</button>`).join('')}
+    </div>
     <button class="btn primary wide" data-act="start">開始遊戲</button>
     <details class="rules"><summary>怎麼玩？</summary>
       <ol>
@@ -91,7 +108,8 @@ function renderSetup() {
         <li>💡 <b>機會</b>：選小投資（股票、小生意）或大投資（房地產、加盟店）。不想買可以轉讓給別人喊價。</li>
         <li>🛍️ <b>亂花錢</b>、📈 <b>市場動態</b>、👶 <b>人生事件</b>：生活就是這麼突然。</li>
         <li>錢不夠可以借信用貸款；付不出來會被迫賣資產，最後破產出局。</li>
-        <li>🎉 <b>被動收入 > 每月總支出</b>：財務自由，你贏了！</li>
+        <li>🎉 <b>被動收入 > 每月總支出</b>：財務自由，晉升外圈「自由人生」，選一個夢想。</li>
+        <li>🌈 在外圈停在<b>夢想格</b>買下你的夢想，或讓<b>被動收入再多 ${fmt(OUTER_GOAL)}</b>，就獲勝！</li>
       </ol>
       <p class="hint">提示：薪水高的人支出也高。薪水低反而比較容易翻身？</p>
     </details>
@@ -99,24 +117,29 @@ function renderSetup() {
 }
 
 // ══ 遊戲畫面 ═════════════════════════════════════════════
-function boardSVG() {
+const shownRing = () => ringView || G.cur(S).ring;
+
+function boardSVG(ring) {
   const C = 100;
+  const B = ring === 'outer' ? OUTER_BOARD : INNER_BOARD;
+  const INFO = ring === 'outer' ? OUTER_INFO : SQUARE_INFO;
   let cells = '';
-  for (let i = 0; i < INNER_BOARD.length; i++) {
+  for (let i = 0; i < B.length; i++) {
     const [x, y] = cellXY(i);
-    const info = SQUARE_INFO[INNER_BOARD[i]];
+    const info = INFO[B[i]];
     cells += `<g class="cell">
       <rect x="${x * C + 3}" y="${y * C + 3}" width="${C - 6}" height="${C - 6}" rx="14" fill="${info.color}" />
       <text x="${x * C + 50}" y="${y * C + 52}" class="ce">${info.emoji}</text>
       <text x="${x * C + 50}" y="${y * C + 82}" class="cn">${info.name}</text>
     </g>`;
   }
-  return `<svg viewBox="0 0 700 700" class="board" role="img" aria-label="棋盤">${cells}<g id="tokens">${tokensSVG()}</g></svg>`;
+  return `<svg viewBox="0 0 700 700" class="board ${ring}" role="img" aria-label="棋盤">${cells}<g id="tokens">${tokensSVG()}</g></svg>`;
 }
 
 function tokensSVG() {
   const off = [[-24, -24], [24, -24], [-24, 24], [24, 24]];
-  return S.players.filter((p) => !p.out).map((p) => {
+  const ring = shownRing();
+  return S.players.filter((p) => !p.out && p.ring === ring).map((p) => {
     const [x, y] = cellXY(visPos[p.id] ?? p.pos);
     const [dx, dy] = off[p.id];
     const cx = x * 100 + 50 + dx, cy = y * 100 + 50 + dy;
@@ -137,10 +160,13 @@ function centerHTML() {
   else if (S.phase === 'roll') btn = `<button class="btn primary big" data-act="roll">🎲 擲骰子</button>`;
   else if (S.phase === 'free') btn = `<button class="btn primary big" data-act="end">✅ 結束回合</button>`;
   else btn = `<button class="btn" data-act="reopen">查看卡片</button>`;
+  const ring = shownRing();
+  const dice = S.lastDice && S.lastDice.length ? S.lastDice.map((d) => DIE[d] || d).join('') : '🎲';
   return `
-    <div class="logo">翻身吧！社畜</div>
-    <div class="turn" style="--c:${p.color}"><span class="av">${p.avatar}</span> ${esc(p.name)}<small>${jobOf(p).name}</small></div>
-    <div class="die ${busy ? 'rolling' : ''}" id="die">${S.lastRoll ? DIE[S.lastRoll] : '🎲'}</div>
+    <div class="logo">${ring === 'outer' ? '🌈 自由人生' : '🏢 打卡人生'}</div>
+    <div class="turn" style="--c:${p.color}"><span class="av">${p.avatar}</span> ${esc(p.name)}<small>${p.ring === 'outer' ? '已財務自由' : jobOf(p).name}</small></div>
+    ${ring !== p.ring ? `<div class="hint">（${esc(p.name)} 在${p.ring === 'outer' ? '自由人生' : '打卡人生'}）</div>` : ''}
+    <div class="die ${busy ? 'rolling' : ''}" id="die">${dice}</div>
     ${btn}
     ${S.phase === 'free' && !busy ? '<div class="hint">可以先借錢、賣股票、還債再結束</div>' : ''}`;
 }
@@ -184,10 +210,10 @@ function statementHTML(p) {
       <div class="kpi"><span>現金</span><b>${fmt(p.cash)}</b></div>
       <div class="kpi"><span>每月現金流 ${q('cashflow')}</span><b class="${cf >= 0 ? 'up' : 'down'}">${sign(cf)}</b></div>
     </div>
-    <div class="progress">
+    ${p.ring === 'outer' ? outerGoalHTML(p) : `<div class="progress">
       <div class="plabel">財務自由進度 ${q('passive')}<span>被動收入 ${fmt(pas)} / 總支出 ${fmt(exp)}</span></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-    </div>
+    </div>`}
     <div class="two">
       <table><caption>收入 ${fmt(G.income(S, p))}</caption>${incRows.join('')}</table>
       <table><caption>支出 ${fmt(exp)}</caption>${expRows}</table>
@@ -198,21 +224,41 @@ function statementHTML(p) {
   </div>`;
 }
 
+function outerGoalHTML(p) {
+  const dr = DREAMS[p.dream], pas = G.passive(S, p);
+  const goal = G.outerGoal(p);
+  const a = Math.min(100, Math.max(0, ((pas - p.base) / OUTER_GOAL) * 100));
+  const b = Math.min(100, (p.cash / dr.cost) * 100);
+  return `<div class="outerbox">
+    <div class="otitle">🌈 自由人生 ${q('outer')}</div>
+    <div class="plabel">路線一：買下夢想 ${dr.emoji} ${esc(dr.name)}<span>現金 ${fmt(p.cash)} / ${fmt(dr.cost)}</span></div>
+    <div class="bar"><i style="width:${b}%"></i></div>
+    <div class="plabel">路線二：被動收入再多 ${fmt(OUTER_GOAL)}<span>${fmt(pas)} / ${fmt(goal)}</span></div>
+    <div class="bar"><i style="width:${a}%"></i></div>
+  </div>`;
+}
+
 function renderGame() {
   const keepScroll = document.querySelector('.panel')?.scrollTop || 0;
   const p = G.cur(S);
   const chips = S.players.map((x) => `
     <button class="chip ${x.id === view ? 'on' : ''} ${x.out ? 'outp' : ''} ${x.id === S.cur ? 'cur' : ''}" style="--c:${x.color}" data-act="view" data-v="${x.id}">
-      ${x.avatar} ${esc(x.name)}<small>${fmt(x.cash)}</small></button>`).join('');
+      ${x.avatar} ${esc(x.name)}${x.ring === 'outer' ? ' 🌈' : ''}<small>${fmt(x.cash)}</small></button>`).join('');
   const canAct = G.canAct(S) && !busy && !S.pending;
   app.innerHTML = `
   <header class="top">
     <b>🏢 翻身吧！社畜</b>
-    <span>第 ${S.round} 輪</span>
+    <span>第 ${S.round}${S.roundLimit ? ` / ${S.roundLimit}` : ''} 輪</span>
     <button class="btn small ghost" data-act="menu">☰</button>
   </header>
   <main class="game">
-    <section class="board-wrap">${boardSVG()}<div class="center">${centerHTML()}</div></section>
+    <section class="left">
+      ${S.players.some((x) => x.ring === 'outer') ? `<div class="ringtabs">
+        ${['inner', 'outer'].map((r) => `<button class="${shownRing() === r ? 'on' : ''}" data-act="ring" data-v="${r}">${r === 'inner' ? '🏢 打卡人生' : '🌈 自由人生'}
+          ${S.players.filter((x) => !x.out && x.ring === r).map((x) => x.avatar).join('')}</button>`).join('')}
+      </div>` : ''}
+      <div class="board-wrap">${boardSVG(shownRing())}<div class="center">${centerHTML()}</div></div>
+    </section>
     <section class="panel">
       <div class="chips">${chips}</div>
       ${canAct ? `<div class="actions">
@@ -252,7 +298,7 @@ function modalContent() {
   if (pd.type === 'info') {
     return cardBox(pd.icon || '📄', pd.title + (pd.name ? `：${pd.name}` : ''),
       `${pd.text ? `<p>${esc(pd.text)}</p>` : ''}${linesHTML(pd.lines)}
-       <button class="btn primary wide" data-act="ack">好</button>`, SQUARE_INFO[INNER_BOARD[p.pos]]?.color);
+       <button class="btn primary wide" data-act="ack">好</button>`, (p.ring === 'outer' ? OUTER_INFO[OUTER_BOARD[p.pos]] : SQUARE_INFO[INNER_BOARD[p.pos]])?.color);
   }
   if (pd.type === 'choose') {
     return cardBox('💡', '機會來了！', `${linesHTML(pd.pre)}
@@ -263,6 +309,35 @@ function modalContent() {
       </div>`, SQUARE_INFO.O.color);
   }
   if (pd.type === 'deal') return dealHTML(p);
+  if (pd.type === 'promote') {
+    const w = S.players[pd.pid];
+    return cardBox('🎉', `${w.avatar} ${esc(w.name)} 財務自由了！`, `
+      <p>被動收入 <b>${fmt(G.passive(S, w))}</b> 超過每月支出 <b>${fmt(G.expenses(w))}</b>。不用再為錢上班了！</p>
+      <p>晉升外圈「🌈 自由人生」：擲兩顆骰子，收租日領 被動收入 × ${OUTER_RENT.months} + ${fmt(OUTER_RENT.bonus)}。</p>
+      <p><b>選一個你的夢想</b>（停在夢想格、現金夠就能買下 → 獲勝）：</p>
+      <div class="dreams">${DREAMS.map((d, i) => `<button class="btn opt" data-act="dreampick" data-v="${i}"><b>${d.emoji} ${esc(d.name)}</b><small>${fmt(d.cost)}</small></button>`).join('')}</div>
+      <p class="hint">或者讓被動收入再多 ${fmt(OUTER_GOAL)}（到 ${fmt(G.passive(S, w) + OUTER_GOAL)}）也算贏。</p>`, '#e46fa6');
+  }
+  if (pd.type === 'dream') {
+    const dr = DREAMS[p.dream];
+    const can = p.cash >= dr.cost;
+    return cardBox('🌈', '夢想格', `${linesHTML(pd.pre)}
+      <div class="dreambig">${dr.emoji}<b>${esc(dr.name)}</b><span>${fmt(dr.cost)}</span></div>
+      ${can ? `<button class="btn primary wide big" data-act="buydream">實現夢想！</button>`
+        : `<p class="hint">現金 ${fmt(p.cash)}，還差 ${fmt(dr.cost - p.cash)}。多賺一點再回來！</p>`}
+      <button class="btn wide" data-act="pass">${can ? '先不要' : '好'}</button>`, OUTER_INFO.W.color);
+  }
+  if (pd.type === 'odeal') {
+    const c = OUTER_DEALS[pd.i];
+    const can = p.cash >= c.cost;
+    return cardBox('🚀', esc(c.name), `${linesHTML(pd.pre)}<p>${esc(c.text)}</p>
+      <div class="facts"><div>投資金額（只能用現金）<b>${fmt(c.cost)}</b></div>
+        <div>每月被動收入 <b class="up">+${fmt(c.cf)}</b>${c.gamble ? `（擲出 ${c.gamble} 以上才成功）` : ''}</div>
+        <div>離目標還差 ${fmt(Math.max(0, G.outerGoal(p) - G.passive(S, p)))}</div></div>
+      ${can ? `<button class="btn primary wide" data-act="buyouter">${c.gamble ? '🎲 投資並擲骰' : '投資'}</button>`
+        : `<p class="hint">現金不夠（還差 ${fmt(c.cost - p.cash)}）。</p>`}
+      <button class="btn wide" data-act="pass">不要</button>`, OUTER_INFO.I.color);
+  }
   if (pd.type === 'auction') return auctionHTML();
   if (pd.type === 'market') {
     const rows = pd.offers.map((o, i) => {
@@ -351,7 +426,7 @@ function moneySheet() {
   const room = G.loanRoom(p);
   return cardBox('💼', `${p.avatar} ${esc(p.name)} 的理財操作`, `
     <h4>信用貸款 ${q('loan')}</h4>
-    <p class="hint">已借 ${fmt(p.loanUnits * LOAN_UNIT)}（每月繳 ${fmt(G.loanPayment(p))}），還能借 ${fmt(room * LOAN_UNIT)}。</p>
+    <p class="hint">已借 ${fmt(p.loanUnits * LOAN_UNIT)}（每月繳 ${fmt(G.loanPayment(p))}），${p.ring === 'outer' ? '自由人生不能再借錢' : `還能借 ${fmt(room * LOAN_UNIT)}`}。</p>
     <div class="row">
       ${room >= 1 ? '<button class="btn small" data-act="borrow" data-v="1">借 10 萬</button>' : ''}
       ${room >= 5 ? '<button class="btn small" data-act="borrow" data-v="5">借 50 萬</button>' : ''}
@@ -375,10 +450,16 @@ function moneySheet() {
 function overHTML() {
   const w = S.winner != null ? S.players[S.winner] : null;
   let title, body;
-  if (S.overReason === 'free') {
-    title = `🎉 ${w.avatar} ${esc(w.name)} 翻身成功！`;
-    body = `<p>被動收入 ${fmt(G.passive(S, w))} 超過每月支出 ${fmt(G.expenses(w))}，不用再靠薪水過活了！</p>
-      <p class="hint">（第二版會開放外圈「自由人生」，追夢想才算真正獲勝）</p>`;
+  if (S.overReason === 'dream') {
+    const dr = DREAMS[w.dream];
+    title = `🌈 ${w.avatar} ${esc(w.name)} 實現夢想！`;
+    body = `<div class="dreambig">${dr.emoji}<b>${esc(dr.name)}</b></div><p>從${jobOf(w).name}一路翻身，夢想成真！</p>`;
+  } else if (S.overReason === 'passive') {
+    title = `🏆 ${w.avatar} ${esc(w.name)} 被動收入大爆發！`;
+    body = `<p>每月被動收入 ${fmt(G.passive(S, w))}，比晉升時多了 ${fmt(G.passive(S, w) - w.base)}。錢自己會長大了！</p>`;
+  } else if (S.overReason === 'limit') {
+    title = `⏰ 時間到！${w.avatar} ${esc(w.name)} 分數最高`;
+    body = `<p>分數 = 淨資產 + 被動收入 × 12 ${q('score')}</p>`;
   } else if (S.overReason === 'last') {
     title = `🏆 ${w.avatar} ${esc(w.name)} 撐到最後！`;
     body = '<p>其他人都破產了。</p>';
@@ -386,19 +467,26 @@ function overHTML() {
     title = '💥 破產了';
     body = '<p>錢管不好，人生就 Game Over……再來一次吧！</p>';
   }
-  const rank = [...S.players].sort((a, b) => G.netWorth(S, b) - G.netWorth(S, a))
-    .map((p) => `<li>${p.avatar} ${esc(p.name)}（${jobOf(p).name}）淨資產 ${fmt(G.netWorth(S, p))}｜被動收入 ${fmt(G.passive(S, p))}${p.out ? '｜破產' : ''}</li>`).join('');
+  const rank = [...S.players].sort((a, b) => (a.out - b.out) || G.score(S, b) - G.score(S, a))
+    .map((p) => `<li>${p.avatar} ${esc(p.name)}（${jobOf(p).name}${p.ring === 'outer' ? '・🌈' : ''}）分數 ${fmt(G.score(S, p))}<br><small>淨資產 ${fmt(G.netWorth(S, p))}｜被動收入 ${fmt(G.passive(S, p))}${p.out ? '｜破產' : ''}</small></li>`).join('');
   return cardBox('🏆', title, `${body}<ol class="rank">${rank}</ol>
     <button class="btn primary wide" data-act="newgame">再玩一局</button>
     <button class="btn wide" data-act="closeover">看一下棋盤</button>`, '#f6c445');
 }
 
 let overClosed = false;
+function confettiHTML() {
+  if (Date.now() - confetti > 3500) return '';
+  const bits = ['🎉', '✨', '💰', '🎊', '🌈', '⭐'];
+  return `<div class="confetti">${Array.from({ length: 36 }, (_, i) =>
+    `<i style="left:${(i * 37) % 100}%;animation-delay:${(i % 9) * 0.12}s;animation-duration:${2 + (i % 5) * 0.3}s">${bits[i % bits.length]}</i>`).join('')}</div>`;
+}
+
 function renderModal() {
   let html = '';
   if (!S) html = help ? modalContent() : '';
   else if (!busy && !(S.phase === 'over' && overClosed && !help)) html = modalContent();
-  modal.innerHTML = html ? `<div class="sheet">${html}</div>` : '';
+  modal.innerHTML = html ? `${confettiHTML()}<div class="sheet">${html}</div>` : '';
   modal.classList.toggle('hidden', !html);
 }
 
@@ -408,7 +496,13 @@ function render() {
   renderGame();
 }
 
-function commit() { save(); render(); }
+function commit() {
+  const wasBig = commit.last;
+  const big = S && ((S.pending && S.pending.type === 'promote') || S.phase === 'over');
+  if (big && !wasBig) confetti = Date.now();
+  commit.last = big;
+  save(); render();
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -417,12 +511,15 @@ async function doRoll() {
   busy = true;
   const p = G.cur(S);
   const from = p.pos;
+  const nd = p.ring === 'outer' ? 2 : 1;
+  ringView = null;
   render();
   const die = document.getElementById('die');
-  for (let k = 0; k < 8; k++) { if (die) die.textContent = DIE[1 + Math.floor(Math.random() * 6)]; await sleep(60); }
+  const face = () => DIE[1 + Math.floor(Math.random() * 6)];
+  for (let k = 0; k < 8; k++) { if (die) die.textContent = nd === 2 ? face() + face() : face(); await sleep(60); }
   const r = G.roll(S);
   save();
-  if (die) die.textContent = DIE[r.roll];
+  if (die) die.textContent = S.lastDice.map((d) => DIE[d]).join('');
   await sleep(250);
   for (let i = 1; i <= r.roll; i++) {
     visPos[p.id] = (from + i) % INNER_BOARD.length;
@@ -438,7 +535,8 @@ async function doRoll() {
 
 function startGame() {
   const rows = setup.rows.slice(0, setup.count);
-  S = G.newGame(rows.map((r, i) => ({ ...r, name: r.name.trim() || `玩家${i + 1}` })));
+  S = G.newGame(rows.map((r, i) => ({ ...r, name: r.name.trim() || `玩家${i + 1}` })), { roundLimit: setup.limit || 0 });
+  ringView = null;
   G.startTurn(S);
   view = 0; overClosed = false; sheet = null;
   saveSetup();
@@ -449,14 +547,19 @@ const actions = {
   count: (el) => { setup.count = +el.dataset.v; saveSetup(); render(); },
   pick: (el) => { setup.rows[+el.dataset.row][el.dataset.f] = el.dataset.v; saveSetup(); render(); },
   start: startGame,
+  limit: (el) => { setup.limit = +el.dataset.v; saveSetup(); render(); },
+  ring: (el) => { ringView = el.dataset.v; render(); },
+  dreampick: (el) => { G.chooseDream(S, +el.dataset.v); ringView = null; commit(); },
+  buydream: () => { if (G.buyDream(S)) commit(); },
+  buyouter: () => { if (G.buyOuter(S)) commit(); },
   continue: () => { S = loadGame(); view = S.cur; overClosed = false; render(); },
   help: (el) => { help = el.dataset.k; renderModal(); },
   closehelp: () => { help = null; renderModal(); },
   view: (el) => { view = +el.dataset.v; render(); },
   roll: doRoll,
-  end: () => { G.endTurn(S); view = S.cur; stockQty = 1; commit(); },
+  end: () => { G.endTurn(S); view = S.cur; stockQty = 1; ringView = null; commit(); },
   reopen: () => render(),
-  ackskip: () => { G.ackSkip(S); view = S.cur; commit(); },
+  ackskip: () => { G.ackSkip(S); view = S.cur; ringView = null; commit(); },
   ack: () => { G.ackInfo(S); commit(); },
   deal: (el) => { stockQty = 1; G.chooseDeal(S, el.dataset.v); commit(); },
   qty: (el) => { stockQty = Math.max(1, stockQty + +el.dataset.v); render(); },

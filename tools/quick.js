@@ -1,7 +1,7 @@
 import * as G from '../js/game.js';
 import { JOBS, LOAN_UNIT } from '../js/cards.js';
-const N = +process.argv[2] || 4, GAMES = 400;
-const byJob = {}; let rounds = [];
+const N = +process.argv[2] || 4, GAMES = +process.argv[3] || 400;
+const byJob = {}, byReason = {}; let rounds = [], promoR = [];
 for (let g = 0; g < GAMES; g++) {
   const s = G.newGame(Array.from({ length: N }, (_, i) => ({ name: 'P' + i, color: '', avatar: '', jobId: JOBS[(g * N + i) % 8].id })));
   G.startTurn(s);
@@ -10,6 +10,9 @@ for (let g = 0; g < GAMES; g++) {
     const pd = s.pending, p = G.cur(s);
     if (pd) {
       if (pd.type === 'skip') G.ackSkip(s);
+      else if (pd.type === 'promote') { G.chooseDream(s, Math.floor(Math.random() * 12)); }
+      else if (pd.type === 'dream') { if (!G.buyDream(s)) G.passDeal(s); }
+      else if (pd.type === 'odeal') { if (!G.buyOuter(s)) G.passDeal(s); }
       else if (pd.type === 'info') G.ackInfo(s);
       else if (pd.type === 'choose') G.chooseDeal(s, p.cash + G.loanRoom(p) * LOAN_UNIT * 0.5 >= 300000 ? 'big' : 'small');
       else if (pd.type === 'deal') {
@@ -25,7 +28,7 @@ for (let g = 0; g < GAMES; g++) {
         const val = c.cf > 0 ? Math.min(c.cf * 6, G.maxBid(s, b)) : 0;
         if (val > pd.high + 1000 && b.cash >= c.down) G.bid(s, pd.high + 1000); else G.passBid(s);
       } else if (pd.type === 'market') { pd.offers.forEach((o, i) => { if (o.net > 0 && S0(o)) G.sellOffer(s, i); }); G.ackInfo(s); }
-    } else if (s.phase === 'roll') G.roll(s);
+    } else if (s.phase === 'roll') { G.roll(s); if (!s.firstPromo && s.players.some((x) => x.ring === 'outer')) s.firstPromo = s.round; }
     else {
       for (const a of [...p.assets]) if (a.type === 'stock' && s.prices[a.sym] >= a.avg * 2) G.sellStock(s, a.sym, a.qty);
       if (p.loanUnits && p.cash > p.loanUnits * LOAN_UNIT + 50000) G.repay(s, p.loanUnits);
@@ -33,9 +36,12 @@ for (let g = 0; g < GAMES; g++) {
     }
   }
   function S0(o) { return o.net > 300000; }
-  rounds.push(s.round);
-  if (s.overReason === 'free') { const j = s.players[s.winner].jobId; byJob[j] = (byJob[j] || 0) + 1; }
+  rounds.push(s.round); byReason[s.overReason] = (byReason[s.overReason] || 0) + 1;
+  if (s.firstPromo) promoR.push(s.firstPromo);
+  if (s.winner != null) { const j = s.players[s.winner].jobId; byJob[j] = (byJob[j] || 0) + 1; }
 }
 rounds.sort((a, b) => a - b);
 console.log(N + 'p rounds median', rounds[GAMES >> 1], 'p10', rounds[GAMES / 10 | 0], 'p90', rounds[GAMES * 0.9 | 0]);
+promoR.sort((a, b) => a - b);
+console.log('first promotion median', promoR[promoR.length >> 1], 'reasons', byReason);
 console.log('wins by job', byJob);

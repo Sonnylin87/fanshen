@@ -208,3 +208,59 @@ export const SQUARE_INFO = {
 
 export const COLORS = ['#e4572e', '#2e86de', '#20a464', '#f0a202', '#9b59b6', '#e84393'];
 export const AVATARS = ['🐱', '🐶', '🐻', '🐼', '🐸', '🐧', '🦊', '🐰'];
+
+// ══ 外圈「自由人生」══════════════════════════════════════
+// R 收租日、I 大型投資、W 夢想、X 人生風險（24 格：R×4 I×8 W×8 X×4）
+export const OUTER_BOARD = 'RIWXWI'.repeat(4);
+export const OUTER_INFO = {
+  R: { name: '收租日', emoji: '🏦', color: '#e0a800' },
+  I: { name: '大型投資', emoji: '🚀', color: '#16827a' },
+  W: { name: '夢想', emoji: '🌈', color: '#e46fa6' },
+  X: { name: '人生風險', emoji: '⚠️', color: '#c0392b' },
+};
+export const OUTER_GOAL = 50000;      // 晉升後被動收入再多這麼多就贏
+export const OUTER_RENT = { months: 2, bonus: 300000 }; // 收租日 = 被動收入 × months + bonus
+
+// 大型投資：只能用現金；gamble = 擲一顆骰子 ≥ need 才成功
+export const OUTER_DEALS = [
+  { name: '整棟商辦出租', cost: 3000000, cf: 40000, text: '市中心整棟小型商辦，租給新創公司。' },
+  { name: '自創連鎖咖啡品牌', cost: 2000000, cf: 30000, text: '把咖啡店做成品牌，開放加盟。' },
+  { name: '收購地方超市', cost: 1500000, cf: 22000, text: '老闆要退休，整間超市連員工一起接手。' },
+  { name: '太陽能電廠股份', cost: 2500000, cf: 32000, text: '參與地面型太陽能電廠，賣綠電 20 年。' },
+  { name: '物流倉庫', cost: 4000000, cf: 52000, text: '電商成長，倉庫租給物流公司。' },
+  { name: '遊戲公司股份', cost: 800000, cf: 11000, text: '投資朋友的手機遊戲公司，按比例分紅。' },
+  { name: '溫泉飯店', cost: 5000000, cf: 66000, text: '北投溫泉飯店，委託專業團隊經營。' },
+  { name: '長照中心', cost: 2000000, cf: 26000, text: '高齡化社會的剛性需求。' },
+  { name: '冷鏈物流車隊', cost: 1200000, cf: 16000, text: '幫生鮮電商送貨的冷藏車隊。' },
+  { name: '吉祥物品牌授權', cost: 600000, cf: 8000, text: '買下一個爆紅吉祥物的授權，賣周邊。' },
+  { name: '夜市整排攤位', cost: 1000000, cf: 14000, text: '夜市一整排攤位出租給攤商。' },
+  { name: '投資一部電影', cost: 1000000, cf: 40000, gamble: 4, text: '擲骰子 4 以上票房大賣，每月分潤；不然血本無歸。' },
+  { name: '天使投資 AI 新創', cost: 500000, cf: 80000, gamble: 6, text: '擲出 6 就成為獨角獸，其他點數錢全賠光。' },
+  { name: '電競館', cost: 700000, cf: 15000, gamble: 3, text: '擲骰子 3 以上生意興隆；不然倒閉。' },
+];
+
+// 人生風險：pct 損失現金的比例；amount 固定金額（最多賠到 0）
+export const RISKS = [
+  { name: '離婚', pct: 0.5, text: '感情走到盡頭，現金分一半出去。' },
+  { name: '被詐騙', pct: 0.3, text: '加入「保證獲利」投資群組，被騙走現金的 30%。' },
+  { name: '生大病', amount: 500000, text: '自費新藥和住院，花了 50 萬。' },
+  { name: '被告', pct: 0.25, text: '商業糾紛輸了官司，賠償現金的 25%。' },
+  { name: '稅務查核', pct: 0.15, text: '國稅局查帳，補稅加罰鍰，現金的 15%。' },
+  { name: '朋友借錢不還', amount: 200000, text: '好朋友借了 20 萬就消失了。' },
+];
+
+// 夢想：晉升外圈時自己選一個，停在任何夢想格、現金夠就能買下 → 獲勝
+export const DREAMS = [
+  { emoji: '🏡', name: '花東買地蓋民宿', cost: 3000000 },
+  { emoji: '🚐', name: '開露營車環島一整年', cost: 2500000 },
+  { emoji: '🐕', name: '成立流浪動物中途之家', cost: 2000000 },
+  { emoji: '🎬', name: '包下電影院辦全班同學會，再招待大家去沖繩', cost: 2000000 },
+  { emoji: '✈️', name: '帶爸媽環遊世界', cost: 2500000 },
+  { emoji: '📖', name: '開一間自己的書店咖啡廳', cost: 2800000 },
+  { emoji: '🏐', name: '在家鄉蓋一座社區排球館', cost: 3000000 },
+  { emoji: '🎓', name: '成立偏鄉學生獎學金', cost: 2500000 },
+  { emoji: '🧑‍🎓', name: '出國讀碩士', cost: 2200000 },
+  { emoji: '🎥', name: '拍一部自己的電影', cost: 3000000 },
+  { emoji: '🐧', name: '去南極看企鵝', cost: 1800000 },
+  { emoji: '🎮', name: '創辦自己的遊戲公司', cost: 3000000 },
+];

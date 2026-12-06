@@ -2,9 +2,10 @@
 import {
   JOBS, STOCKS, SMALL, BIG, DOODAD, MARKET, LIFE, INNER_BOARD,
   LOAN_UNIT, LOAN_PAY, LOAN_CAP_MONTHS, MAX_CHILDREN,
+  OUTER_BOARD, OUTER_DEALS, RISKS, DREAMS, OUTER_GOAL, OUTER_RENT,
 } from './cards.js';
 
-export const DECKS = { small: SMALL, big: BIG, doodad: DOODAD, market: MARKET, life: LIFE };
+export const DECKS = { small: SMALL, big: BIG, doodad: DOODAD, market: MARKET, life: LIFE, outer: OUTER_DEALS, risk: RISKS };
 const UNEMPLOY_CAP = 27470;
 
 const fmt = (n) => (n < 0 ? '-' : '') + 'NT$' + Math.abs(Math.round(n)).toLocaleString('en-US');
@@ -32,6 +33,7 @@ export function newGame(setups, opts = {}) {
       hasCar: job.liabs.some((l) => l.key === 'car'),
       children: 0, married: false, loanUnits: 0,
       cash: job.savings, assets: [], pos: 0, skip: 0, out: false,
+      ring: 'inner', dream: null, base: 0,
     };
   });
   const prices = {};
@@ -39,7 +41,8 @@ export function newGame(setups, opts = {}) {
   return {
     v: 1, players, cur: 0, round: 1, roundLimit: opts.roundLimit || 0,
     prices, decks: Object.fromEntries(Object.keys(DECKS).map((d) => [d, fresh(d)])),
-    phase: 'roll', pending: null, lastRoll: 0, log: [], winner: null, overReason: null, nextAsset: 1,
+    phase: 'roll', pending: null, lastRoll: 0, lastDice: [], log: [], winner: null, overReason: null, nextAsset: 1,
+    promo: [],
   };
 }
 
@@ -58,7 +61,10 @@ export const passive = (s, p) => p.assets.reduce((t, a) => t + assetCf(s, a), 0)
 export const income = (s, p) => p.salary + passive(s, p);
 export const cashflow = (s, p) => income(s, p) - expenses(p);
 export const loanCap = (p) => Math.floor((p.salary * LOAN_CAP_MONTHS) / LOAN_UNIT);
-export const loanRoom = (p) => Math.max(0, loanCap(p) - p.loanUnits);
+export const loanRoom = (p) => (p.ring === 'outer' ? 0 : Math.max(0, loanCap(p) - p.loanUnits));
+export const boardOf = (p) => (p.ring === 'outer' ? OUTER_BOARD : INNER_BOARD);
+export const outerGoal = (p) => p.base + OUTER_GOAL;
+export const score = (s, p) => netWorth(s, p) + passive(s, p) * 12;
 export const canAfford = (p, amt) => p.cash + loanRoom(p) * LOAN_UNIT >= amt;
 export const unitsNeeded = (p, amt) => Math.max(0, Math.ceil((amt - p.cash) / LOAN_UNIT));
 export const isFree = (s, p) => passive(s, p) > expenses(p);
@@ -77,6 +83,7 @@ function log(s, text) {
 // ── 付錢（不夠就借、再不夠就半價賣、再不夠就破產）──────────
 export function pay(s, p, amount, lines = []) {
   if (amount <= 0) return lines;
+  if (p.ring === 'outer') { p.cash = Math.max(0, p.cash - amount); return lines; }
   if (p.cash < amount) {
     const units = Math.min(unitsNeeded(p, amount), loanRoom(p));
     if (units > 0) {
@@ -122,15 +129,48 @@ export function assetName(a) {
   return a.type === 'stock' ? STOCKS[a.sym].name : a.name;
 }
 
-// 財務自由檢查（第一版：誰先達成誰就贏；第二版改成晉升外圈）
+// 財務自由檢查：內圈達成 → 排隊晉升外圈；外圈被動收入達標 → 獲勝
 export function checkFree(s) {
   if (s.phase === 'over') return;
   for (const p of active(s)) {
-    if (isFree(s, p)) {
-      log(s, `🎉 ${p.name} 財務自由了！`);
-      endGame(s, p, 'free');
+    if (p.ring === 'inner' && isFree(s, p) && !s.promo.includes(p.id)) {
+      s.promo.push(p.id);
+      log(s, `🎉 ${p.name} 財務自由了！晉升自由人生`);
+    }
+    if (p.ring === 'outer' && passive(s, p) >= outerGoal(p)) {
+      log(s, `🏆 ${p.name} 被動收入達標，獲勝！`);
+      endGame(s, p, 'passive');
       return;
     }
+  }
+}
+
+// 有人等著晉升 → 跳出晉升視窗，回傳 true
+function promoNext(s) {
+  while (s.promo.length) {
+    const p = s.players[s.promo[0]];
+    if (!p.out && p.ring === 'inner' && isFree(s, p)) {
+      s.phase = 'busy';
+      s.pending = { type: 'promote', pid: p.id };
+      return true;
+    }
+    s.promo.shift();
+  }
+  return false;
+}
+
+// 晉升：選夢想、移到外圈起點
+export function chooseDream(s, idx) {
+  const p = s.players[s.pending.pid];
+  s.promo.shift();
+  p.ring = 'outer'; p.pos = 0; p.skip = 0;
+  p.base = passive(s, p);
+  p.dream = idx;
+  log(s, `${p.name} 的夢想：${DREAMS[idx].name}`);
+  s.pending = null;
+  if (!promoNext(s)) {
+    if (cur(s).out) endTurn(s);
+    else s.phase = 'free';
   }
 }
 
@@ -156,17 +196,22 @@ export function ackSkip(s) {
 // 擲骰並移動，回傳 { roll, from, paydays }
 export function roll(s, forced) {
   const p = cur(s);
-  const n = forced || 1 + Math.floor(Math.random() * 6);
+  const outer = p.ring === 'outer';
+  const B = boardOf(p);
+  const d6 = () => 1 + Math.floor(Math.random() * 6);
+  const dice = outer ? [d6(), d6()] : [d6()];
+  const n = forced || dice.reduce((a, b) => a + b, 0);
   const from = p.pos;
-  s.lastRoll = n;
+  s.lastRoll = n; s.lastDice = forced ? [n] : dice;
   const paydays = [];
   for (let i = 1; i <= n; i++) {
-    const pos = (from + i) % INNER_BOARD.length;
-    if (INNER_BOARD[pos] === 'P') paydays.push(payday(s, p));
+    const pos = (from + i) % B.length;
+    if (!outer && B[pos] === 'P') paydays.push(payday(s, p));
+    if (outer && B[pos] === 'R') paydays.push(rentDay(s, p));
     if (p.out) break;
   }
-  p.pos = (from + n) % INNER_BOARD.length;
-  log(s, `${p.name} 擲出 ${n}`);
+  p.pos = (from + n) % B.length;
+  log(s, `${p.name} 擲出 ${n}${outer ? `（${dice.join('+')}）` : ''}`);
   if (s.phase === 'over' || p.out) {
     if (s.phase !== 'over') s.phase = 'busy';
     s.pending = { type: 'info', title: '破產', icon: '💥', lines: paydays.flat() };
@@ -192,6 +237,13 @@ function payday(s, p) {
   return lines;
 }
 
+function rentDay(s, p) {
+  const g = passive(s, p) * OUTER_RENT.months + OUTER_RENT.bonus;
+  p.cash += g;
+  log(s, `${p.name} 收租日 +${fmt(g)}`);
+  return [`🏦 收租日！領 ${OUTER_RENT.months} 個月被動收入${OUTER_RENT.bonus ? ` + 自由獎金 ${fmt(OUTER_RENT.bonus)}` : ''}：+${fmt(g)}`];
+}
+
 function draw(s, deck) {
   if (!s.decks[deck].length) s.decks[deck] = fresh(deck);
   const i = s.decks[deck].pop();
@@ -199,8 +251,9 @@ function draw(s, deck) {
 }
 
 function resolveSquare(s, p, pre) {
-  const t = INNER_BOARD[p.pos];
   s.phase = 'busy';
+  if (p.ring === 'outer') return resolveOuter(s, p, pre);
+  const t = INNER_BOARD[p.pos];
   if (t === 'P') {
     s.pending = { type: 'info', title: '發薪日', icon: '💰', lines: pre };
   } else if (t === 'O') {
@@ -217,6 +270,54 @@ function resolveSquare(s, p, pre) {
     const lines = [...pre, ...applyLife(s, p, d.card)];
     s.pending = { type: 'info', title: '人生事件', icon: '👶', text: d.card.text, lines };
   }
+}
+
+function resolveOuter(s, p, pre) {
+  const t = OUTER_BOARD[p.pos];
+  if (t === 'R') {
+    s.pending = { type: 'info', title: '收租日', icon: '🏦', lines: pre };
+  } else if (t === 'W') {
+    s.pending = { type: 'dream', pre };
+  } else if (t === 'I') {
+    const d = draw(s, 'outer');
+    s.pending = { type: 'odeal', i: d.i, pre };
+  } else if (t === 'X') {
+    const d = draw(s, 'risk');
+    const c = d.card;
+    const loss = Math.min(p.cash, c.pct ? Math.floor(p.cash * c.pct) : c.amount);
+    p.cash -= loss;
+    log(s, `${p.name} 人生風險：${c.name} -${fmt(loss)}`);
+    s.pending = { type: 'info', title: '人生風險', icon: '⚠️', name: c.name, text: c.text, lines: [...pre, `損失 ${fmt(loss)}`] };
+  }
+}
+
+// 夢想格：現金夠就買下自己的夢想 → 獲勝
+export function buyDream(s) {
+  const p = cur(s), dr = DREAMS[p.dream];
+  if (p.cash < dr.cost) return false;
+  p.cash -= dr.cost;
+  log(s, `🌈 ${p.name} 實現夢想：${dr.name}！`);
+  s.pending = null;
+  endGame(s, p, 'dream');
+  return true;
+}
+
+// 外圈大型投資（只能用現金）
+export function buyOuter(s) {
+  const p = cur(s), c = OUTER_DEALS[s.pending.i];
+  if (p.cash < c.cost) return false;
+  p.cash -= c.cost;
+  let ok = true, roll = 0;
+  if (c.gamble) { roll = 1 + Math.floor(Math.random() * 6); ok = roll >= c.gamble; }
+  if (ok) {
+    p.assets.push({ id: s.nextAsset++, type: 'outer', tag: 'outer', name: c.name, cost: c.cost, down: c.cost, mortgage: 0, cf: c.cf });
+    log(s, `${p.name} 投資「${c.name}」每月 +${fmt(c.cf)}`);
+  } else log(s, `${p.name} 投資「${c.name}」失敗了`);
+  const lines = [];
+  if (c.gamble) lines.push(`擲出 ${roll}（需要 ${c.gamble} 以上）`);
+  lines.push(ok ? `成功！每月被動收入 +${fmt(c.cf)}` : `失敗……${fmt(c.cost)} 打水漂了`);
+  s.pending = { type: 'info', title: ok ? '投資成功' : '投資失敗', icon: ok ? '🚀' : '💸', name: c.name, lines };
+  return true;
 }
 
 // 機會格：選大或小
@@ -352,11 +453,13 @@ export function finishPending(s) {
   checkFree(s);
   if (s.phase === 'over') { s.pending = null; return; }
   s.pending = null;
+  if (promoNext(s)) return;
   if (cur(s).out) endTurn(s);
   else s.phase = 'free';
 }
 
 export function ackInfo(s) {
+  checkFree(s);
   if (s.phase === 'over') { s.pending = null; return; }
   if (cur(s).out) { s.pending = null; endTurn(s); return; }
   finishPending(s);
@@ -542,6 +645,13 @@ export function endTurn(s) {
     n = (n + 1) % s.players.length;
     if (n === 0) s.round++;
     if (!s.players[n].out) break;
+  }
+  if (s.roundLimit && s.round > s.roundLimit) {
+    s.round = s.roundLimit;
+    const best = [...active(s)].sort((a, b) => score(s, b) - score(s, a))[0];
+    log(s, `⏰ 回合到了！${best.name} 分數最高`);
+    endGame(s, best, 'limit');
+    return;
   }
   s.cur = n;
   startTurn(s);
