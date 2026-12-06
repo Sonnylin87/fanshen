@@ -181,3 +181,4 @@ h4 { margin: 12px 0 4px; font-size: 14px; }
 .confetti { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 30; }
 .confetti i { position: absolute; top: -40px; font-style: normal; font-size: 26px; animation: fall linear forwards; }
 @keyframes fall { to { transform: translateY(110vh) rotate(540deg); } }
+.count button.q { min-width: 18px; width: 18px; height: 18px; border: none; border-radius: 50%; background: var(--brown); color: #fff; }
