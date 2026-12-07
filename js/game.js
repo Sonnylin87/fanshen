@@ -39,7 +39,7 @@ export function newGame(setups, opts = {}) {
   const prices = {};
   for (const k in STOCKS) prices[k] = STOCKS[k].price;
   return {
-    v: 1, players, cur: 0, round: 1, roundLimit: opts.roundLimit || 0,
+    v: 1, players, cur: 0, round: 1, roundLimit: opts.roundLimit || 0, practice: !!opts.practice,
     prices, decks: Object.fromEntries(Object.keys(DECKS).map((d) => [d, fresh(d)])),
     phase: 'roll', pending: null, lastRoll: 0, lastDice: [], log: [], winner: null, overReason: null, nextAsset: 1,
     promo: [],
@@ -203,6 +203,7 @@ export function roll(s, forced) {
   const n = forced || dice.reduce((a, b) => a + b, 0);
   const from = p.pos;
   s.lastRoll = n; s.lastDice = forced ? [n] : dice;
+  s.lastPayCf = null; // 這次擲骰經過發薪日時的每月現金流（練習模式用）
   const paydays = [];
   for (let i = 1; i <= n; i++) {
     const pos = (from + i) % B.length;
@@ -225,6 +226,7 @@ export function roll(s, forced) {
 
 function payday(s, p) {
   const cf = cashflow(s, p);
+  if (s.lastPayCf == null) s.lastPayCf = cf;
   const lines = [];
   if (cf >= 0) {
     p.cash += cf;

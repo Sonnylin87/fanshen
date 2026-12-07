@@ -3,6 +3,7 @@ import {
   JOBS, STOCKS, SQUARE_INFO, INNER_BOARD, COLORS, AVATARS, LOAN_UNIT, LOAN_PAY, LOAN_CAP_MONTHS,
   OUTER_BOARD, OUTER_INFO, DREAMS, OUTER_DEALS, OUTER_GOAL, OUTER_RENT,
 } from './cards.js';
+import * as Snd from './sound.js';
 
 const SAVE = 'fanshen-save-v1';
 const fmt = G.fmt;
@@ -19,6 +20,7 @@ let help = null;         // 名詞解釋
 let stockQty = 1;
 let ringView = null;     // null = 跟著目前玩家；'inner' | 'outer'
 let confetti = 0;        // 撒花的時間戳
+let quiz = null;         // 練習模式：{ cf, wrong, show }
 let setup = loadSetup();
 
 // ── 名詞解釋 ────────────────────────────────────────────
@@ -50,7 +52,7 @@ function loadGame() {
 function loadSetup() {
   try { const x = JSON.parse(localStorage.getItem('fanshen-setup')); if (x && x.rows) return x; } catch (e) {}
   return {
-    count: 2, limit: 0,
+    count: 2, limit: 0, practice: false,
     rows: [0, 1, 2, 3].map((i) => ({ name: `玩家${i + 1}`, color: COLORS[i], avatar: AVATARS[i], jobId: JOBS[i * 2].id })),
   };
 }
@@ -100,6 +102,7 @@ function renderSetup() {
     <div class="count">回合上限 ${q('score')}
       ${[0, 15, 20, 30].map((n) => `<button class="${n === (setup.limit || 0) ? 'on' : ''}" data-act="limit" data-v="${n}">${n ? n + ' 輪' : '不限'}</button>`).join('')}
     </div>
+    <label class="toggle"> <input type="checkbox" id="practiceChk" ${setup.practice ? 'checked' : ''}> 📝 練習模式<small>發薪日先自己算每月現金流</small></label>
     <button class="btn primary wide" data-act="start">開始遊戲</button>
     <details class="rules"><summary>怎麼玩？</summary>
       <ol>
@@ -113,7 +116,12 @@ function renderSetup() {
       </ol>
       <p class="hint">提示：薪水高的人支出也高。薪水低反而比較容易翻身？</p>
     </details>
-  </div>`;
+  </div>${cornerHTML()}`;
+}
+
+// 右下角：靜音
+function cornerHTML() {
+  return `<div class="corner"><button class="btn small" data-act="mute" aria-label="靜音">${Snd.muted ? '🔇' : '🔊'}</button></div>`;
 }
 
 // ══ 遊戲畫面 ═════════════════════════════════════════════
@@ -171,21 +179,32 @@ function centerHTML() {
     ${S.phase === 'free' && !busy ? '<div class="hint">可以先借錢、賣股票、還債再結束</div>' : ''}`;
 }
 
-function statementHTML(p) {
-  const exp = G.expenses(p), pas = G.passive(S, p), cf = G.cashflow(S, p);
-  const pct = exp ? Math.min(100, (pas / exp) * 100) : 0;
-  const incRows = [`<tr><td>薪水</td><td>${fmt(p.salary)}</td></tr>`];
+// 報表的每一行收入／支出：[名稱 HTML, 金額]
+function incomeItems(p) {
+  const rows = [['薪水', p.salary]];
   for (const a of p.assets) {
     const v = G.assetCf(S, a);
-    if (v) incRows.push(`<tr class="pas"><td>${esc(G.assetName(a))}${a.type === 'stock' ? ` ×${a.qty}` : ''}</td><td>${sign(v)}</td></tr>`);
+    if (v) rows.push([`${esc(G.assetName(a))}${a.type === 'stock' ? ` ×${a.qty}` : ''}`, v]);
   }
-  const expRows = [
+  return rows;
+}
+function expenseItems(p) {
+  return [
     ['稅金＋勞健保', p.tax], ['生活費', p.living],
     ...(p.housing ? [[p.housing.name, p.housing.payment]] : []),
     ...p.liabs.map((l) => [l.name, l.payment]),
     ...(p.children ? [[`小孩 ×${p.children}`, G.childCost(p)]] : []),
     ...(p.loanUnits ? [['信用貸款', G.loanPayment(p)]] : []),
-  ].map(([n, v]) => `<tr><td>${n}</td><td>${fmt(v)}</td></tr>`).join('');
+  ];
+}
+
+function statementHTML(p) {
+  const exp = G.expenses(p), pas = G.passive(S, p), cf = G.cashflow(S, p);
+  const hide = quiz && p.id === S.cur; // 練習模式算現金流時，先把總數藏起來
+  const H = (html) => (hide ? '？' : html);
+  const pct = exp ? Math.min(100, (pas / exp) * 100) : 0;
+  const incRows = incomeItems(p).map(([n, v], i) => `<tr class="${i ? 'pas' : ''}"><td>${n}</td><td>${i ? sign(v) : fmt(v)}</td></tr>`);
+  const expRows = expenseItems(p).map(([n, v]) => `<tr><td>${n}</td><td>${fmt(v)}</td></tr>`).join('');
 
   const assets = p.assets.map((a) => {
     if (a.type === 'stock') {
@@ -208,15 +227,15 @@ function statementHTML(p) {
       ${p.out ? '<span class="tag out">已破產</span>' : ''}${p.skip ? `<span class="tag">失業中 ${p.skip}</span>` : ''}</div>
     <div class="kpis">
       <div class="kpi"><span>現金</span><b>${fmt(p.cash)}</b></div>
-      <div class="kpi"><span>每月現金流 ${q('cashflow')}</span><b class="${cf >= 0 ? 'up' : 'down'}">${sign(cf)}</b></div>
+      <div class="kpi"><span>每月現金流 ${q('cashflow')}</span><b class="${cf >= 0 ? 'up' : 'down'}">${H(sign(cf))}</b></div>
     </div>
     ${p.ring === 'outer' ? outerGoalHTML(p) : `<div class="progress">
-      <div class="plabel">財務自由進度 ${q('passive')}<span>被動收入 ${fmt(pas)} / 總支出 ${fmt(exp)}</span></div>
+      <div class="plabel">財務自由進度 ${q('passive')}<span>被動收入 ${H(fmt(pas))} / 總支出 ${H(fmt(exp))}</span></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
     </div>`}
     <div class="two">
-      <table><caption>收入 ${fmt(G.income(S, p))}</caption>${incRows.join('')}</table>
-      <table><caption>支出 ${fmt(exp)}</caption>${expRows}</table>
+      <table><caption>收入 ${H(fmt(G.income(S, p)))}</caption>${incRows.join('')}</table>
+      <table><caption>支出 ${H(fmt(exp))}</caption>${expRows}</table>
     </div>
     <h4>資產</h4><ul class="list">${assets}</ul>
     <h4>負債</h4><ul class="list">${debts}</ul>
@@ -269,7 +288,7 @@ function renderGame() {
       <h4>紀錄</h4>
       <ul class="log">${S.log.slice(0, 10).map((l) => `<li><small>第${l.r}輪</small> ${esc(l.text)}</li>`).join('')}</ul>
     </section>
-  </main>`;
+  </main>${cornerHTML()}`;
   const panel = document.querySelector('.panel');
   if (panel) panel.scrollTop = keepScroll;
   renderModal();
@@ -286,6 +305,7 @@ function modalContent() {
     const [t, d] = GLOSSARY[help];
     return cardBox('❓', t, `<p>${d}</p><button class="btn primary wide" data-act="closehelp">懂了</button>`, '#8a5a3b');
   }
+  if (quiz) return quizHTML();
   if (S.phase === 'over' && !S.pending) return overHTML();
   const pd = S.pending;
   const p = G.cur(S);
@@ -353,6 +373,25 @@ function modalContent() {
       <ul class="offers">${rows}</ul><button class="btn primary wide" data-act="ack">完成</button>`, SQUARE_INFO.M.color);
   }
   return '';
+}
+
+// 練習模式：發薪日先自己算
+function quizHTML() {
+  const p = G.cur(S);
+  if (quiz.show) {
+    return cardBox('📝', '答案', `<p>每月現金流 = 收入 − 支出 = <b>${sign(quiz.cf)}</b></p>
+      <p class="hint">收入：薪水 + 被動收入（房租、股息、生意）。支出：稅、生活費、房租或房貸、各種貸款、小孩。</p>
+      <button class="btn primary wide" data-act="quizok">知道了</button>`, SQUARE_INFO.P.color);
+  }
+  return cardBox('📝', '發薪日！先算算看', `
+    <p>${p.avatar} ${esc(p.name)}，你的<b>每月現金流</b>（總收入 − 總支出）是多少？${q('cashflow')}</p>
+    <div class="two">
+      <table><caption>收入</caption>${quiz.items[0].map(([n, v]) => `<tr><td>${n}</td><td>${fmt(v)}</td></tr>`).join('')}</table>
+      <table><caption>支出</caption>${quiz.items[1].map(([n, v]) => `<tr><td>${n}</td><td>${fmt(v)}</td></tr>`).join('')}</table>
+    </div>
+    ${quiz.wrong ? `<p class="down">不對喔，再算一次（第 ${quiz.wrong} 次）。</p>` : ''}
+    <div class="custom"><input id="quizIn" type="text" inputmode="numeric" placeholder="例如 6000 或 -3000"><button class="btn primary" data-act="quizgo">送出</button></div>
+    <button class="btn wide" data-act="quizpeek">看答案</button>`, SQUARE_INFO.P.color);
 }
 
 function dealHTML(p) {
@@ -499,43 +538,58 @@ function render() {
 function commit() {
   const wasBig = commit.last;
   const big = S && ((S.pending && S.pending.type === 'promote') || S.phase === 'over');
-  if (big && !wasBig) confetti = Date.now();
+  if (big && !wasBig) { confetti = Date.now(); Snd.play(S.phase === 'over' && S.winner == null ? 'bad' : 'fanfare'); }
   commit.last = big;
   save(); render();
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function toast(text) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = text;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 1600);
+}
+
 async function doRoll() {
   if (busy || S.phase !== 'roll') return;
   busy = true;
   const p = G.cur(S);
   const from = p.pos;
+  const before = JSON.parse(JSON.stringify(p)); // 發薪日當下的報表（練習模式用）
   const nd = p.ring === 'outer' ? 2 : 1;
   ringView = null;
   render();
   const die = document.getElementById('die');
   const face = () => DIE[1 + Math.floor(Math.random() * 6)];
-  for (let k = 0; k < 8; k++) { if (die) die.textContent = nd === 2 ? face() + face() : face(); await sleep(60); }
+  for (let k = 0; k < 8; k++) { if (die) die.textContent = nd === 2 ? face() + face() : face(); Snd.play('tick'); await sleep(60); }
   const r = G.roll(S);
   save();
   if (die) die.textContent = S.lastDice.map((d) => DIE[d]).join('');
   await sleep(250);
+  const B = p.ring === 'outer' ? OUTER_BOARD : INNER_BOARD;
   for (let i = 1; i <= r.roll; i++) {
-    visPos[p.id] = (from + i) % INNER_BOARD.length;
+    const pos = (from + i) % B.length;
+    visPos[p.id] = pos;
     const t = document.getElementById('tokens');
     if (t) t.innerHTML = tokensSVG();
+    Snd.play(B[pos] === 'P' || B[pos] === 'R' ? 'ding' : 'step');
     await sleep(220);
   }
   delete visPos[p.id];
   busy = false;
   view = p.id;
-  render();
+  if (S.practice && S.lastPayCf != null && !p.out) quiz = { cf: S.lastPayCf, wrong: 0, items: [incomeItems(before), expenseItems(before)] };
+  const sq = B[p.pos];
+  Snd.play(p.out ? 'bad' : sq === 'D' || sq === 'X' ? 'bad' : sq === 'P' || sq === 'R' ? '' : 'card');
+  commit();
 }
 
 function startGame() {
   const rows = setup.rows.slice(0, setup.count);
-  S = G.newGame(rows.map((r, i) => ({ ...r, name: r.name.trim() || `玩家${i + 1}` })), { roundLimit: setup.limit || 0 });
+  S = G.newGame(rows.map((r, i) => ({ ...r, name: r.name.trim() || `玩家${i + 1}` })), { roundLimit: setup.limit || 0, practice: !!setup.practice });
   ringView = null;
   G.startTurn(S);
   view = 0; overClosed = false; sheet = null;
@@ -551,7 +605,17 @@ const actions = {
   ring: (el) => { ringView = el.dataset.v; render(); },
   dreampick: (el) => { G.chooseDream(S, +el.dataset.v); ringView = null; commit(); },
   buydream: () => { if (G.buyDream(S)) commit(); },
-  buyouter: () => { if (G.buyOuter(S)) commit(); },
+  buyouter: () => { if (G.buyOuter(S)) { Snd.play(S.pending && S.pending.icon === '🚀' ? 'buy' : 'bad'); commit(); } },
+  mute: () => { Snd.toggleMute(); render(); },
+  quizgo: () => {
+    const el = document.getElementById('quizIn');
+    const v = Number(String(el.value).replace(/[,\s]|NT\$/gi, '').replace(/^−/, '-'));
+    if (el.value.trim() !== '' && v === quiz.cf) { quiz = null; Snd.play('right'); toast('✅ 答對了！'); render(); return; }
+    quiz.wrong++; Snd.play('wrong'); render();
+  },
+  quizpeek: () => { quiz.show = true; render(); },
+  quizok: () => { quiz = null; render(); },
+  togglepractice: () => { S.practice = !S.practice; save(); actions.menu(); },
   continue: () => { S = loadGame(); view = S.cur; overClosed = false; render(); },
   help: (el) => { help = el.dataset.k; renderModal(); },
   closehelp: () => { help = null; renderModal(); },
@@ -561,10 +625,10 @@ const actions = {
   reopen: () => render(),
   ackskip: () => { G.ackSkip(S); view = S.cur; ringView = null; commit(); },
   ack: () => { G.ackInfo(S); commit(); },
-  deal: (el) => { stockQty = 1; G.chooseDeal(S, el.dataset.v); commit(); },
+  deal: (el) => { stockQty = 1; G.chooseDeal(S, el.dataset.v); Snd.play('card'); commit(); },
   qty: (el) => { stockQty = Math.max(1, stockQty + +el.dataset.v); render(); },
-  buystock: (el) => { if (G.buyStock(S, stockQty, !!el.dataset.loan)) commit(); },
-  buydeal: (el) => { if (G.buyDeal(S, !!el.dataset.loan)) commit(); },
+  buystock: (el) => { if (G.buyStock(S, stockQty, !!el.dataset.loan)) { Snd.play('buy'); commit(); } },
+  buydeal: (el) => { if (G.buyDeal(S, !!el.dataset.loan)) { Snd.play('buy'); commit(); } },
   pass: () => { G.passDeal(S); commit(); },
   auction: () => { G.startAuction(S); commit(); },
   bid: (el) => { G.bid(S, +el.dataset.v); commit(); },
@@ -587,6 +651,7 @@ const actions = {
   menu: () => {
     sheet = null;
     modal.innerHTML = `<div class="sheet">${cardBox('☰', '選單', `
+      <button class="btn wide" data-act="togglepractice">📝 練習模式：${S.practice ? '開' : '關'}</button>
       <button class="btn wide" data-act="tosetup">回到開始畫面（進度會保留）</button>
       <button class="btn warn wide" data-act="newgame">放棄這局、重新開始</button>
       <button class="btn primary wide" data-act="closemenu">繼續玩</button>`, '#8a5a3b')}</div>`;
@@ -603,8 +668,15 @@ document.addEventListener('click', (e) => {
   if (f) { e.preventDefault(); f(el); }
 });
 
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'quizIn') actions.quizgo();
+  if (e.target.id === 'bidIn') actions.bidc();
+});
+
 document.addEventListener('input', (e) => {
   const el = e.target;
+  if (el.id === 'practiceChk') { setup.practice = el.checked; saveSetup(); return; }
   if (el.dataset.row == null) return;
   setup.rows[+el.dataset.row][el.dataset.f] = el.value;
   saveSetup();
