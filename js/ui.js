@@ -100,12 +100,10 @@ const cpu = () => setup.vs === 'cpu';
 const isBotRow = (i) => cpu() && i > 0;
 const botMark = (p) => (p.bot ? ' 🤖' : '');
 
-// 右下角：靜音、語言
-function cornerHTML() {
-  return `<div class="corner">
-    <button class="btn small" data-act="mute" aria-label="${T('靜音', 'Mute')}">${Snd.muted ? '🔇' : '🔊'}</button>
-    <button class="btn small" data-act="lang" aria-label="${T('切換英文', 'Switch to Chinese')}">${T('EN', '中文')}</button>
-  </div>`;
+// 靜音、語言按鈕：遊戲中放在上方標題列，開局畫面放在右上角（不浮在畫面上，才不會蓋到卡片按鈕）
+function toolBtns(cls = '') {
+  return `<button class="btn small ${cls}" data-act="mute" aria-label="${T('靜音', 'Mute')}">${Snd.muted ? '🔇' : '🔊'}</button>
+    <button class="btn small ${cls}" data-act="lang" aria-label="${T('切換英文', 'Switch to Chinese')}">${T('EN', '中文')}</button>`;
 }
 
 // ══ 開局畫面 ═════════════════════════════════════════════
@@ -129,6 +127,7 @@ function renderSetup() {
 
   app.innerHTML = `
   <div class="setup">
+    <div class="corner">${toolBtns()}</div>
     <h1>🏢 ${T('翻身吧！社畜', 'Clock Out Forever!')}</h1>
     <p class="sub">${T('台灣版理財桌遊｜讓<b>被動收入</b>大於<b>每月支出</b>，就能翻身財務自由！',
       'A Taiwan money board game | Get your <b>passive income</b> above your <b>monthly expenses</b> and you are free!')}</p>
@@ -165,7 +164,7 @@ function renderSetup() {
       </ol>
       <p class="hint">${T('提示：薪水高的人支出也高。薪水低反而比較容易翻身？', 'Tip: big salaries come with big expenses. Maybe a small salary is easier to escape?')}</p>
     </details>
-  </div>${cornerHTML()}`;
+  </div>`;
 }
 
 // ══ 遊戲畫面 ═════════════════════════════════════════════
@@ -313,6 +312,7 @@ function renderGame() {
   <header class="top">
     <b>🏢 ${T('翻身吧！社畜', 'Clock Out Forever!')}</b>
     <span>${S.roundLimit ? T(`第 ${S.round} / ${S.roundLimit} 輪`, `Round ${S.round} / ${S.roundLimit}`) : roundText(S.round)}</span>
+    ${toolBtns('ghost')}
     <button class="btn small ghost" data-act="menu">☰</button>
   </header>
   <main class="game">
@@ -333,7 +333,7 @@ function renderGame() {
       <h4>${T('紀錄', 'Log')}</h4>
       <ul class="log">${S.log.slice(0, 10).map((l) => `<li><small>${T(`第${l.r}輪`, `R${l.r}`)}</small> ${Le(l.text)}</li>`).join('')}</ul>
     </section>
-  </main>${cornerHTML()}`;
+  </main>`;
   const panel = document.querySelector('.panel');
   if (panel) panel.scrollTop = keepScroll;
   renderModal();

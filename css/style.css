@@ -39,7 +39,7 @@ input, select { font: inherit; }
 }
 
 /* ── 開局 ── */
-.setup { max-width: 720px; margin: 0 auto; padding: 20px 16px 60px; }
+.setup { max-width: 720px; margin: 0 auto; padding: 52px 16px 60px; position: relative; }
 .setup h1 { text-align: center; margin: 10px 0 4px; font-size: 32px; color: var(--brown); }
 .sub { text-align: center; color: var(--muted); margin: 0 0 18px; }
 .count { display: flex; align-items: center; gap: 8px; justify-content: center; margin: 16px 0; font-weight: 600; }
@@ -64,11 +64,12 @@ input, select { font: inherit; }
 
 /* ── 遊戲 ── */
 .top {
-  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px;
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 6px;
   padding: 8px 14px; background: var(--brown); color: #fff;
 }
 .top b { flex: 1; }
-.top .btn { color: #fff; }
+.top .btn { color: #fff; padding-left: 8px; padding-right: 8px; }
+.top b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game { display: grid; gap: 12px; padding: 10px; max-width: 1280px; margin: 0 auto; }
 @media (min-width: 900px) {
   .game { grid-template-columns: minmax(0, 1.1fr) minmax(360px, 1fr); align-items: start; }
@@ -183,9 +184,8 @@ h4 { margin: 12px 0 4px; font-size: 14px; }
 @keyframes fall { to { transform: translateY(110vh) rotate(540deg); } }
 .count button.q { min-width: 18px; width: 18px; height: 18px; border: none; border-radius: 50%; background: var(--brown); color: #fff; }
 
-/* ── 第三版：右下角按鈕 ── */
-.corner { position: fixed; right: 10px; bottom: 10px; z-index: 25; display: flex; gap: 6px; }
-.corner .btn { box-shadow: 0 2px 8px #0002; }
+/* ── 開局畫面右上角：靜音、語言 ── */
+.corner { position: absolute; right: 12px; top: 10px; display: flex; gap: 6px; }
 
 /* ── 跟電腦玩 ── */
 .tag.cpu { background: #3b2a20; color: #fff; }
