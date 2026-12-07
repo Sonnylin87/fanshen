@@ -4,6 +4,7 @@ import {
   LOAN_UNIT, LOAN_PAY, LOAN_CAP_MONTHS, MAX_CHILDREN,
   OUTER_BOARD, OUTER_DEALS, RISKS, DREAMS, OUTER_GOAL, OUTER_RENT,
 } from './cards.js';
+import { tx, zh as Z, en as E } from './i18n.js';
 
 export const DECKS = { small: SMALL, big: BIG, doodad: DOODAD, market: MARKET, life: LIFE, outer: OUTER_DEALS, risk: RISKS };
 const UNEMPLOY_CAP = 27470;
@@ -75,6 +76,7 @@ export function netWorth(s, p) {
 }
 export const active = (s) => s.players.filter((p) => !p.out);
 
+// text 是 {zh, en}（用 tx() 產生）
 function log(s, text) {
   s.log.unshift({ r: s.round, text });
   if (s.log.length > 60) s.log.pop();
@@ -88,7 +90,7 @@ export function pay(s, p, amount, lines = []) {
     const units = Math.min(unitsNeeded(p, amount), loanRoom(p));
     if (units > 0) {
       p.loanUnits += units; p.cash += units * LOAN_UNIT;
-      lines.push(`現金不夠，自動借信貸 ${fmt(units * LOAN_UNIT)}（每月多繳 ${fmt(units * LOAN_PAY)}）`);
+      lines.push(tx(`現金不夠，自動借信貸 ${fmt(units * LOAN_UNIT)}（每月多繳 ${fmt(units * LOAN_PAY)}）`, `Not enough cash: auto-borrowed ${fmt(units * LOAN_UNIT)} (+${fmt(units * LOAN_PAY)}/month)`));
     }
   }
   if (p.cash < amount) {
@@ -99,7 +101,7 @@ export function pay(s, p, amount, lines = []) {
       const value = a.type === 'stock' ? Math.floor(a.qty * s.prices[a.sym] * 0.5) : Math.floor(a.down * 0.5);
       p.cash += value;
       p.assets = p.assets.filter((x) => x !== a);
-      lines.push(`被迫半價賣掉「${assetName(a)}」，拿回 ${fmt(value)}`);
+      lines.push(tx(`被迫半價賣掉「${Z(assetName(a))}」，拿回 ${fmt(value)}`, `Forced to sell "${E(assetName(a))}" at half price for ${fmt(value)}`));
     }
   }
   if (p.cash < amount) {
@@ -112,8 +114,8 @@ export function pay(s, p, amount, lines = []) {
 
 function bankrupt(s, p, lines) {
   p.out = true; p.cash = 0; p.assets = [];
-  lines.push(`💥 ${p.name} 付不出錢，破產出局了！`);
-  log(s, `💥 ${p.name} 破產出局`);
+  lines.push(tx(`💥 ${p.name} 付不出錢，破產出局了！`, `💥 ${p.name} can't pay and goes bankrupt!`));
+  log(s, tx(`💥 ${p.name} 破產出局`, `💥 ${p.name} went bankrupt`));
   const left = active(s);
   if (s.players.length > 1 && left.length === 1) endGame(s, left[0], 'last');
   else if (left.length === 0) endGame(s, null, 'bankrupt');
@@ -135,10 +137,10 @@ export function checkFree(s) {
   for (const p of active(s)) {
     if (p.ring === 'inner' && isFree(s, p) && !s.promo.includes(p.id)) {
       s.promo.push(p.id);
-      log(s, `🎉 ${p.name} 財務自由了！晉升自由人生`);
+      log(s, tx(`🎉 ${p.name} 財務自由了！晉升自由人生`, `🎉 ${p.name} is financially free! Moving up to Free Life`));
     }
     if (p.ring === 'outer' && passive(s, p) >= outerGoal(p)) {
-      log(s, `🏆 ${p.name} 被動收入達標，獲勝！`);
+      log(s, tx(`🏆 ${p.name} 被動收入達標，獲勝！`, `🏆 ${p.name} hit the passive income goal and wins!`));
       endGame(s, p, 'passive');
       return;
     }
@@ -166,7 +168,7 @@ export function chooseDream(s, idx) {
   p.ring = 'outer'; p.pos = 0; p.skip = 0;
   p.base = passive(s, p);
   p.dream = idx;
-  log(s, `${p.name} 的夢想：${DREAMS[idx].name}`);
+  log(s, tx(`${p.name} 的夢想：${Z(DREAMS[idx].name)}`, `${p.name}'s dream: ${E(DREAMS[idx].name)}`));
   s.pending = null;
   if (!promoNext(s)) {
     if (cur(s).out) endTurn(s);
@@ -189,7 +191,7 @@ export function startTurn(s) {
 export function ackSkip(s) {
   const p = cur(s);
   p.skip--;
-  log(s, `${p.name} 還在找工作，休息一回合`);
+  log(s, tx(`${p.name} 還在找工作，休息一回合`, `${p.name} is still job hunting and skips a turn`));
   endTurn(s);
 }
 
@@ -212,10 +214,10 @@ export function roll(s, forced) {
     if (p.out) break;
   }
   p.pos = (from + n) % B.length;
-  log(s, `${p.name} 擲出 ${n}${outer ? `（${dice.join('+')}）` : ''}`);
+  log(s, tx(`${p.name} 擲出 ${n}${outer ? `（${dice.join('+')}）` : ''}`, `${p.name} rolled ${n}${outer ? ` (${dice.join('+')})` : ''}`));
   if (s.phase === 'over' || p.out) {
     if (s.phase !== 'over') s.phase = 'busy';
-    s.pending = { type: 'info', title: '破產', icon: '💥', lines: paydays.flat() };
+    s.pending = { type: 'info', title: tx('破產', 'Bankrupt'), icon: '💥', lines: paydays.flat() };
     return { roll: n, from, paydays };
   }
   checkFree(s);
@@ -230,20 +232,21 @@ function payday(s, p) {
   const lines = [];
   if (cf >= 0) {
     p.cash += cf;
-    lines.push(`💰 發薪日！每月現金流 +${fmt(cf)}`);
+    lines.push(tx(`💰 發薪日！每月現金流 +${fmt(cf)}`, `💰 Payday! Monthly cash flow +${fmt(cf)}`));
   } else {
-    lines.push(`💰 發薪日……每月現金流是 ${fmt(cf)}，要倒貼`);
+    lines.push(tx(`💰 發薪日……每月現金流是 ${fmt(cf)}，要倒貼`, `💰 Payday... your monthly cash flow is ${fmt(cf)}, so you pay in`));
     pay(s, p, -cf, lines);
   }
-  log(s, `${p.name} 發薪日 ${cf >= 0 ? '+' : ''}${fmt(cf)}`);
+  log(s, tx(`${p.name} 發薪日 ${cf >= 0 ? '+' : ''}${fmt(cf)}`, `${p.name} payday ${cf >= 0 ? '+' : ''}${fmt(cf)}`));
   return lines;
 }
 
 function rentDay(s, p) {
   const g = passive(s, p) * OUTER_RENT.months + OUTER_RENT.bonus;
   p.cash += g;
-  log(s, `${p.name} 收租日 +${fmt(g)}`);
-  return [`🏦 收租日！領 ${OUTER_RENT.months} 個月被動收入${OUTER_RENT.bonus ? ` + 自由獎金 ${fmt(OUTER_RENT.bonus)}` : ''}：+${fmt(g)}`];
+  log(s, tx(`${p.name} 收租日 +${fmt(g)}`, `${p.name} rent day +${fmt(g)}`));
+  return [tx(`🏦 收租日！領 ${OUTER_RENT.months} 個月被動收入${OUTER_RENT.bonus ? ` + 自由獎金 ${fmt(OUTER_RENT.bonus)}` : ''}：+${fmt(g)}`,
+    `🏦 Rent day! ${OUTER_RENT.months} months of passive income${OUTER_RENT.bonus ? ` + freedom bonus ${fmt(OUTER_RENT.bonus)}` : ''}: +${fmt(g)}`)];
 }
 
 function draw(s, deck) {
@@ -257,27 +260,27 @@ function resolveSquare(s, p, pre) {
   if (p.ring === 'outer') return resolveOuter(s, p, pre);
   const t = INNER_BOARD[p.pos];
   if (t === 'P') {
-    s.pending = { type: 'info', title: '發薪日', icon: '💰', lines: pre };
+    s.pending = { type: 'info', title: tx('發薪日', 'Payday'), icon: '💰', lines: pre };
   } else if (t === 'O') {
     s.pending = { type: 'choose', pre };
   } else if (t === 'D') {
     const d = draw(s, 'doodad');
     const lines = [...pre, ...applyDoodad(s, p, d.card)];
-    s.pending = { type: 'info', title: '亂花錢', icon: '🛍️', name: d.card.name, lines };
+    s.pending = { type: 'info', title: tx('亂花錢', 'Splurge'), icon: '🛍️', name: d.card.name, lines };
   } else if (t === 'M') {
     const d = draw(s, 'market');
     applyMarket(s, p, d, pre);
   } else if (t === 'L') {
     const d = draw(s, 'life');
     const lines = [...pre, ...applyLife(s, p, d.card)];
-    s.pending = { type: 'info', title: '人生事件', icon: '👶', text: d.card.text, lines };
+    s.pending = { type: 'info', title: tx('人生事件', 'Life Event'), icon: '👶', text: d.card.text, lines };
   }
 }
 
 function resolveOuter(s, p, pre) {
   const t = OUTER_BOARD[p.pos];
   if (t === 'R') {
-    s.pending = { type: 'info', title: '收租日', icon: '🏦', lines: pre };
+    s.pending = { type: 'info', title: tx('收租日', 'Rent Day'), icon: '🏦', lines: pre };
   } else if (t === 'W') {
     s.pending = { type: 'dream', pre };
   } else if (t === 'I') {
@@ -288,8 +291,8 @@ function resolveOuter(s, p, pre) {
     const c = d.card;
     const loss = Math.min(p.cash, c.pct ? Math.floor(p.cash * c.pct) : c.amount);
     p.cash -= loss;
-    log(s, `${p.name} 人生風險：${c.name} -${fmt(loss)}`);
-    s.pending = { type: 'info', title: '人生風險', icon: '⚠️', name: c.name, text: c.text, lines: [...pre, `損失 ${fmt(loss)}`] };
+    log(s, tx(`${p.name} 人生風險：${Z(c.name)} -${fmt(loss)}`, `${p.name} risk: ${E(c.name)} -${fmt(loss)}`));
+    s.pending = { type: 'info', title: tx('人生風險', 'Life Risk'), icon: '⚠️', name: c.name, text: c.text, lines: [...pre, tx(`損失 ${fmt(loss)}`, `Lost ${fmt(loss)}`)] };
   }
 }
 
@@ -298,7 +301,7 @@ export function buyDream(s) {
   const p = cur(s), dr = DREAMS[p.dream];
   if (p.cash < dr.cost) return false;
   p.cash -= dr.cost;
-  log(s, `🌈 ${p.name} 實現夢想：${dr.name}！`);
+  log(s, tx(`🌈 ${p.name} 實現夢想：${Z(dr.name)}！`, `🌈 ${p.name} lived the dream: ${E(dr.name)}!`));
   s.pending = null;
   endGame(s, p, 'dream');
   return true;
@@ -313,12 +316,12 @@ export function buyOuter(s) {
   if (c.gamble) { roll = 1 + Math.floor(Math.random() * 6); ok = roll >= c.gamble; }
   if (ok) {
     p.assets.push({ id: s.nextAsset++, type: 'outer', tag: 'outer', name: c.name, cost: c.cost, down: c.cost, mortgage: 0, cf: c.cf });
-    log(s, `${p.name} 投資「${c.name}」每月 +${fmt(c.cf)}`);
-  } else log(s, `${p.name} 投資「${c.name}」失敗了`);
+    log(s, tx(`${p.name} 投資「${Z(c.name)}」每月 +${fmt(c.cf)}`, `${p.name} invested in "${E(c.name)}" +${fmt(c.cf)}/month`));
+  } else log(s, tx(`${p.name} 投資「${Z(c.name)}」失敗了`, `${p.name}'s investment in "${E(c.name)}" failed`));
   const lines = [];
-  if (c.gamble) lines.push(`擲出 ${roll}（需要 ${c.gamble} 以上）`);
-  lines.push(ok ? `成功！每月被動收入 +${fmt(c.cf)}` : `失敗……${fmt(c.cost)} 打水漂了`);
-  s.pending = { type: 'info', title: ok ? '投資成功' : '投資失敗', icon: ok ? '🚀' : '💸', name: c.name, lines };
+  if (c.gamble) lines.push(tx(`擲出 ${roll}（需要 ${c.gamble} 以上）`, `Rolled ${roll} (needed ${c.gamble}+)`));
+  lines.push(ok ? tx(`成功！每月被動收入 +${fmt(c.cf)}`, `Success! Passive income +${fmt(c.cf)}/month`) : tx(`失敗……${fmt(c.cost)} 打水漂了`, `It failed... ${fmt(c.cost)} is gone`));
+  s.pending = { type: 'info', title: ok ? tx('投資成功', 'Investment paid off') : tx('投資失敗', 'Investment failed'), icon: ok ? '🚀' : '💸', name: c.name, lines };
   return true;
 }
 
@@ -327,7 +330,7 @@ export function chooseDeal(s, which) {
   const d = draw(s, which);
   if (d.card.kind === 'stock') {
     s.prices[d.card.sym] = d.card.price;
-    log(s, `${STOCKS[d.card.sym].name} 市價變成 ${fmt(d.card.price)}`);
+    log(s, tx(`${Z(STOCKS[d.card.sym].name)} 市價變成 ${fmt(d.card.price)}`, `${E(STOCKS[d.card.sym].name)} now trades at ${fmt(d.card.price)}`));
   }
   s.pending = { type: 'deal', deck: which, i: d.i, seller: cur(s).id };
 }
@@ -343,7 +346,7 @@ export function buyStock(s, qty, borrow) {
   const a = p.assets.find((x) => x.type === 'stock' && x.sym === c.sym);
   if (a) { a.avg = Math.round((a.avg * a.qty + cost) / (a.qty + qty)); a.qty += qty; }
   else p.assets.push({ id: s.nextAsset++, type: 'stock', sym: c.sym, qty, avg: c.price });
-  log(s, `${p.name} 買了 ${qty} 張 ${STOCKS[c.sym].name}（${fmt(cost)}）`);
+  log(s, tx(`${p.name} 買了 ${qty} 張 ${Z(STOCKS[c.sym].name)}（${fmt(cost)}）`, `${p.name} bought ${qty} × ${E(STOCKS[c.sym].name)} (${fmt(cost)})`));
   finishPending(s);
   return true;
 }
@@ -370,7 +373,7 @@ export function buyDeal(s, borrow) {
   const p = cur(s), c = pendingCard(s);
   if (!buyWithLoan(p, c.down, borrow)) return false;
   giveDeal(s, p, c);
-  log(s, `${p.name} 買下「${c.name}」`);
+  log(s, tx(`${p.name} 買下「${Z(c.name)}」`, `${p.name} bought "${E(c.name)}"`));
   finishPending(s);
   return true;
 }
@@ -389,7 +392,7 @@ export function startAuction(s) {
     if (!p.out && canAfford(p, c.down + 1000)) bidders.push(p.id);
   }
   if (!bidders.length) {
-    log(s, `沒有人買得起「${c.name}」`);
+    log(s, tx(`沒有人買得起「${Z(c.name)}」`, `Nobody can afford "${E(c.name)}"`));
     finishPending(s);
     return false;
   }
@@ -431,7 +434,7 @@ function nextBidder(s) {
 function settleIfDone(s) {
   const a = s.pending;
   if (!a.bidders.length) {
-    log(s, `「${pendingCard(s).name}」沒人接手`);
+    log(s, tx(`「${Z(pendingCard(s).name)}」沒人接手`, `Nobody took "${E(pendingCard(s).name)}"`));
     finishPending(s);
     return;
   }
@@ -441,8 +444,10 @@ function settleIfDone(s) {
     buyWithLoan(w, a.high + c.down, true);
     seller.cash += a.high;
     giveDeal(s, w, c);
-    log(s, `${w.name} 付轉讓費 ${fmt(a.high)} 給 ${seller.name}，買下「${c.name}」`);
-    s.pending = { type: 'info', title: '轉讓成交', icon: '🤝', lines: [`${w.name} 付 ${fmt(a.high)} 轉讓費給 ${seller.name}`, `${w.name} 付頭期 ${fmt(c.down)} 買下「${c.name}」`] };
+    log(s, tx(`${w.name} 付轉讓費 ${fmt(a.high)} 給 ${seller.name}，買下「${Z(c.name)}」`, `${w.name} paid ${seller.name} a ${fmt(a.high)} transfer fee and bought "${E(c.name)}"`));
+    s.pending = { type: 'info', title: tx('轉讓成交', 'Deal transferred'), icon: '🤝', lines: [
+      tx(`${w.name} 付 ${fmt(a.high)} 轉讓費給 ${seller.name}`, `${w.name} pays ${seller.name} a ${fmt(a.high)} transfer fee`),
+      tx(`${w.name} 付頭期 ${fmt(c.down)} 買下「${Z(c.name)}」`, `${w.name} pays the ${fmt(c.down)} down payment for "${E(c.name)}"`)] };
     checkFree(s);
     return;
   }
@@ -473,9 +478,9 @@ function applyDoodad(s, p, c) {
   if (c.perChild) amt = c.perChild * p.children;
   if (c.needs === 'car' && !p.hasCar) amt = 0;
   const lines = [];
-  if (amt === 0) { lines.push('這次不用付錢，好險！'); return lines; }
-  lines.push(`付 ${fmt(amt)}`);
-  log(s, `${p.name} 亂花錢：${c.name} ${fmt(amt)}`);
+  if (amt === 0) { lines.push(tx('這次不用付錢，好險！', 'Nothing to pay this time. Phew!')); return lines; }
+  lines.push(tx(`付 ${fmt(amt)}`, `Pay ${fmt(amt)}`));
+  log(s, tx(`${p.name} 亂花錢：${Z(c.name)} ${fmt(amt)}`, `${p.name} splurged: ${E(c.name)} ${fmt(amt)}`));
   pay(s, p, amt, lines);
   return lines;
 }
@@ -484,13 +489,13 @@ function applyDoodad(s, p, c) {
 function applyMarket(s, p, d, pre) {
   const c = d.card;
   const lines = [...pre];
-  const base = { type: 'info', title: '市場動態', icon: '📈', text: c.text, lines };
+  const base = { type: 'info', title: tx('市場動態', 'Market News'), icon: '📈', text: c.text, lines };
   if (c.kind === 'price') {
     s.prices[c.sym] = c.price;
     if (c.price === 0) {
       for (const q of s.players) {
         const had = q.assets.find((a) => a.type === 'stock' && a.sym === c.sym);
-        if (had) { q.assets = q.assets.filter((a) => a !== had); lines.push(`${q.name} 的 ${had.qty} 張歸零了`); }
+        if (had) { q.assets = q.assets.filter((a) => a !== had); lines.push(tx(`${q.name} 的 ${had.qty} 張歸零了`, `${q.name}'s ${had.qty} lots are now worth nothing`)); }
       }
       s.prices[c.sym] = STOCKS[c.sym].price; // 重新上市（之後的卡會再出現）
     }
@@ -503,28 +508,28 @@ function applyMarket(s, p, d, pre) {
         offers.push({ pid: q.id, aid: a.id, price, net: price - a.mortgage, sold: false });
       }
     }
-    if (!offers.length) lines.push('沒有人有符合的資產。');
+    if (!offers.length) lines.push(tx('沒有人有符合的資產。', 'Nobody owns a matching asset.'));
     s.pending = { ...base, type: offers.length ? 'market' : 'info', offers };
   } else if (c.kind === 'perAsset') {
     for (const q of active(s)) {
       const n = q.assets.filter((a) => a.type === c.type).length;
-      if (n) { lines.push(`${q.name} 有 ${n} 間，付 ${fmt(n * c.amount)}`); pay(s, q, n * c.amount, lines); }
+      if (n) { lines.push(tx(`${q.name} 有 ${n} 間，付 ${fmt(n * c.amount)}`, `${q.name} owns ${n}, pays ${fmt(n * c.amount)}`)); pay(s, q, n * c.amount, lines); }
     }
-    if (lines.length === pre.length) lines.push('沒有人有房地產。');
+    if (lines.length === pre.length) lines.push(tx('沒有人有房地產。', 'Nobody owns property.'));
     s.pending = base;
   } else if (c.kind === 'cfSet') {
     for (const q of s.players) for (const a of q.assets) {
-      if (c.tags.includes(a.tag) && a.cf !== c.cf) { a.cf = c.cf; lines.push(`${q.name} 的「${a.name}」每月收入變成 ${fmt(c.cf)}`); }
+      if (c.tags.includes(a.tag) && a.cf !== c.cf) { a.cf = c.cf; lines.push(tx(`${q.name} 的「${Z(a.name)}」每月收入變成 ${fmt(c.cf)}`, `${q.name}'s "${E(a.name)}" now earns ${fmt(c.cf)}/month`)); }
     }
-    if (lines.length === pre.length) lines.push('沒有人受影響。');
+    if (lines.length === pre.length) lines.push(tx('沒有人受影響。', 'Nobody is affected.'));
     s.pending = base;
   } else if (c.kind === 'dividend') {
     for (const q of active(s)) {
       let g = 0;
       for (const a of q.assets) if (a.type === 'stock' && c.syms.includes(a.sym)) g += STOCKS[a.sym].div * a.qty * c.months;
-      if (g) { q.cash += g; lines.push(`${q.name} 多領 ${fmt(g)} 股息`); }
+      if (g) { q.cash += g; lines.push(tx(`${q.name} 多領 ${fmt(g)} 股息`, `${q.name} gets ${fmt(g)} extra dividends`)); }
     }
-    if (lines.length === pre.length) lines.push('沒有人持有 ETF。');
+    if (lines.length === pre.length) lines.push(tx('沒有人持有 ETF。', 'Nobody holds ETFs.'));
     s.pending = base;
   } else {
     s.pending = base;
@@ -541,7 +546,7 @@ export function sellOffer(s, idx) {
   q.cash += o.net;
   q.assets = q.assets.filter((x) => x !== a);
   o.sold = true;
-  log(s, `${q.name} 賣掉「${a.name}」，扣掉貸款拿到 ${fmt(o.net)}`);
+  log(s, tx(`${q.name} 賣掉「${Z(a.name)}」，扣掉貸款拿到 ${fmt(o.net)}`, `${q.name} sold "${E(a.name)}" and got ${fmt(o.net)} after the loan`));
 }
 
 // ── 人生事件 ────────────────────────────────────────────
@@ -550,50 +555,50 @@ function applyLife(s, p, c) {
   const round100 = (n) => Math.round(n / 100) * 100;
   switch (c.kind) {
     case 'child':
-      if (p.children >= MAX_CHILDREN) { lines.push(`已經有 ${MAX_CHILDREN} 個小孩了，這次沒事。`); break; }
+      if (p.children >= MAX_CHILDREN) { lines.push(tx(`已經有 ${MAX_CHILDREN} 個小孩了，這次沒事。`, `You already have ${MAX_CHILDREN} kids, so nothing happens.`)); break; }
       p.children++;
-      lines.push(`小孩 ${p.children} 個，每月支出 +${fmt(p.perChild)}`);
+      lines.push(tx(`小孩 ${p.children} 個，每月支出 +${fmt(p.perChild)}`, `Kids: ${p.children}. Monthly expenses +${fmt(p.perChild)}`));
       pay(s, p, c.pay, lines);
       break;
     case 'fired': {
       const exp = expenses(p);
       const benefit = Math.min(round100(p.salary * 0.6), UNEMPLOY_CAP);
       p.skip = 2;
-      lines.push(`付一個月支出 ${fmt(exp)}，領失業給付 ${fmt(benefit)}`);
+      lines.push(tx(`付一個月支出 ${fmt(exp)}，領失業給付 ${fmt(benefit)}`, `Pay one month of expenses ${fmt(exp)}, get ${fmt(benefit)} in benefits`));
       if (benefit >= exp) p.cash += benefit - exp;
       else pay(s, p, exp - benefit, lines);
       break;
     }
     case 'married':
-      if (p.married) { lines.push('已經結婚了～結婚紀念日吃大餐 3,000。'); pay(s, p, 3000, lines); break; }
+      if (p.married) { lines.push(tx('已經結婚了～結婚紀念日吃大餐 3,000。', 'Already married! Anniversary dinner costs 3,000.')); pay(s, p, 3000, lines); break; }
       p.married = true;
-      lines.push(`喜宴 ${fmt(p.salary * 3)}，禮金 ${fmt(p.salary * 2)}，淨支出 ${fmt(p.salary)}`);
+      lines.push(tx(`喜宴 ${fmt(p.salary * 3)}，禮金 ${fmt(p.salary * 2)}，淨支出 ${fmt(p.salary)}`, `Banquet ${fmt(p.salary * 3)}, gifts ${fmt(p.salary * 2)}, net cost ${fmt(p.salary)}`));
       pay(s, p, p.salary, lines);
       break;
     case 'raise': {
       const inc = round100(p.salary * c.pct), tinc = round100(p.tax * c.pct);
       p.salary += inc; p.tax += tinc;
-      lines.push(`月薪 +${fmt(inc)}，稅 +${fmt(tinc)}`);
+      lines.push(tx(`月薪 +${fmt(inc)}，稅 +${fmt(tinc)}`, `Salary +${fmt(inc)}, tax +${fmt(tinc)}`));
       break;
     }
     case 'bonus':
       p.cash += p.salary * c.months;
-      lines.push(`拿到 ${fmt(p.salary * c.months)}`);
+      lines.push(tx(`拿到 ${fmt(p.salary * c.months)}`, `You get ${fmt(p.salary * c.months)}`));
       break;
     case 'pay':
       pay(s, p, c.amount, lines);
       break;
     case 'gain':
       p.cash += c.amount;
-      lines.push(`拿到 ${fmt(c.amount)}`);
+      lines.push(tx(`拿到 ${fmt(c.amount)}`, `You get ${fmt(c.amount)}`));
       break;
     case 'study':
-      lines.push(`付 ${fmt(c.pay)}，月薪 +${fmt(c.salary)}`);
+      lines.push(tx(`付 ${fmt(c.pay)}，月薪 +${fmt(c.salary)}`, `Pay ${fmt(c.pay)}, salary +${fmt(c.salary)}`));
       pay(s, p, c.pay, lines);
       if (!p.out) p.salary += c.salary;
       break;
   }
-  log(s, `${p.name}：${c.text.split('！')[0].split('。')[0]}`);
+  log(s, tx(`${p.name}：${Z(c.text).split('！')[0].split('。')[0]}`, `${p.name}: ${E(c.text).split(/[.!:]/)[0]}`));
   return lines;
 }
 
@@ -604,7 +609,7 @@ export function borrow(s, units) {
   const p = cur(s);
   if (!canAct(s) || units <= 0 || units > loanRoom(p)) return false;
   p.loanUnits += units; p.cash += units * LOAN_UNIT;
-  log(s, `${p.name} 借信貸 ${fmt(units * LOAN_UNIT)}`);
+  log(s, tx(`${p.name} 借信貸 ${fmt(units * LOAN_UNIT)}`, `${p.name} borrowed ${fmt(units * LOAN_UNIT)}`));
   return true;
 }
 
@@ -612,7 +617,7 @@ export function repay(s, units) {
   const p = cur(s);
   if (!canAct(s) || units <= 0 || units > p.loanUnits || p.cash < units * LOAN_UNIT) return false;
   p.loanUnits -= units; p.cash -= units * LOAN_UNIT;
-  log(s, `${p.name} 還信貸 ${fmt(units * LOAN_UNIT)}`);
+  log(s, tx(`${p.name} 還信貸 ${fmt(units * LOAN_UNIT)}`, `${p.name} repaid ${fmt(units * LOAN_UNIT)}`));
   checkFree(s);
   return true;
 }
@@ -623,7 +628,7 @@ export function payoffLiab(s, key) {
   if (!canAct(s) || !l || p.cash < l.balance) return false;
   p.cash -= l.balance;
   p.liabs = p.liabs.filter((x) => x !== l);
-  log(s, `${p.name} 還清${l.name}，每月少繳 ${fmt(l.payment)}`);
+  log(s, tx(`${p.name} 還清${Z(l.name)}，每月少繳 ${fmt(l.payment)}`, `${p.name} paid off the ${E(l.name).toLowerCase()}: -${fmt(l.payment)}/month`));
   checkFree(s);
   return true;
 }
@@ -636,7 +641,7 @@ export function sellStock(s, sym, qty) {
   p.cash += got;
   a.qty -= qty;
   if (!a.qty) p.assets = p.assets.filter((x) => x !== a);
-  log(s, `${p.name} 賣 ${qty} 張 ${STOCKS[sym].name}，拿到 ${fmt(got)}`);
+  log(s, tx(`${p.name} 賣 ${qty} 張 ${Z(STOCKS[sym].name)}，拿到 ${fmt(got)}`, `${p.name} sold ${qty} × ${E(STOCKS[sym].name)} for ${fmt(got)}`));
   return true;
 }
 
@@ -651,7 +656,7 @@ export function endTurn(s) {
   if (s.roundLimit && s.round > s.roundLimit) {
     s.round = s.roundLimit;
     const best = [...active(s)].sort((a, b) => score(s, b) - score(s, a))[0];
-    log(s, `⏰ 回合到了！${best.name} 分數最高`);
+    log(s, tx(`⏰ 回合到了！${best.name} 分數最高`, `⏰ Time's up! ${best.name} has the top score`));
     endGame(s, best, 'limit');
     return;
   }
