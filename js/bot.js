@@ -1,4 +1,5 @@
-// 電腦玩家：每次呼叫做「一個」決定。自動模擬（ui.js）和平衡模擬（tools/sim.js）共用。
+// 電腦玩家：每次呼叫做「一個」決定。跟電腦玩（ui.js）和平衡模擬（tools/sim.js）共用。
+// 只有 p.bot 為 true 的玩家才由這裡決定。
 import * as G from './game.js';
 import { STOCKS, LOAN_UNIT, DREAMS } from './cards.js';
 
@@ -28,7 +29,7 @@ export function botStep(s) {
       const val = c.cf > 0 ? Math.min(c.cf * 6, G.maxBid(s, b)) : 0; // 最多出半年的收入當轉讓費
       if (val > pd.high + 1000 && b.cash >= c.down) G.bid(s, pd.high + 1000); else G.passBid(s);
     } else if (pd.type === 'market') {
-      pd.offers.forEach((o, i) => { if (!o.sold && o.net > 300000) G.sellOffer(s, i); });
+      botMarket(s);
       G.ackInfo(s);
     }
     return 'act';
@@ -39,4 +40,9 @@ export function botStep(s) {
   if (p.loanUnits && p.cash > p.loanUnits * LOAN_UNIT + 50000) G.repay(s, p.loanUnits);
   G.endTurn(s);
   return 'end';
+}
+
+// 市場收購：電腦只替自己的資產決定賣不賣（真人的資產讓真人自己按）
+export function botMarket(s) {
+  s.pending.offers.forEach((o, i) => { if (!o.sold && s.players[o.pid].bot && o.net > 300000) G.sellOffer(s, i); });
 }

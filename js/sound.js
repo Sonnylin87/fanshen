@@ -44,8 +44,6 @@ const SOUNDS = {
   buy: () => { tone(523, 0, 0.12, 'triangle'); tone(784, 0.08, 0.2, 'triangle'); },
   bad: () => tone(330, 0, 0.35, 'sawtooth', 0.08, 0.6),           // 花錢、損失
   card: () => tone(700, 0, 0.08, 'sine', 0.1, 1.5),               // 翻卡
-  right: () => { tone(660, 0, 0.12, 'sine'); tone(990, 0.1, 0.25, 'sine'); },
-  wrong: () => { tone(300, 0, 0.15, 'square', 0.06); tone(220, 0.14, 0.25, 'square', 0.06); },
   fanfare: () => {                                                // 財務自由、獲勝
     [523, 659, 784, 1047].forEach((f, i) => tone(f, i * 0.12, 0.3, 'triangle', 0.16));
     tone(1047, 0.5, 0.8, 'sine', 0.16); tone(1319, 0.5, 0.8, 'sine', 0.12);

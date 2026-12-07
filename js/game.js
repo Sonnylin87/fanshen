@@ -1,4 +1,4 @@
-// 純遊戲邏輯：不碰 DOM。UI 和 bot 模擬都呼叫這裡的函式。
+// 純遊戲邏輯：不碰 DOM。UI 和電腦玩家（bot.js、tools/sim.js）都呼叫這裡的函式。
 import {
   JOBS, STOCKS, SMALL, BIG, DOODAD, MARKET, LIFE, INNER_BOARD,
   LOAN_UNIT, LOAN_PAY, LOAN_CAP_MONTHS, MAX_CHILDREN,
@@ -27,7 +27,7 @@ export function newGame(setups, opts = {}) {
   const players = setups.map((s, i) => {
     const job = JOBS.find((j) => j.id === s.jobId);
     return {
-      id: i, name: s.name, color: s.color, avatar: s.avatar, jobId: job.id,
+      id: i, name: s.name, color: s.color, avatar: s.avatar, jobId: job.id, bot: !!s.bot,
       salary: job.salary, tax: job.tax, living: job.living, perChild: job.perChild,
       housing: job.housing ? { ...job.housing } : null,
       liabs: job.liabs.map((l) => ({ ...l })),
@@ -40,7 +40,7 @@ export function newGame(setups, opts = {}) {
   const prices = {};
   for (const k in STOCKS) prices[k] = STOCKS[k].price;
   return {
-    v: 1, players, cur: 0, round: 1, roundLimit: opts.roundLimit || 0, practice: !!opts.practice,
+    v: 1, players, cur: 0, round: 1, roundLimit: opts.roundLimit || 0,
     prices, decks: Object.fromEntries(Object.keys(DECKS).map((d) => [d, fresh(d)])),
     phase: 'roll', pending: null, lastRoll: 0, lastDice: [], log: [], winner: null, overReason: null, nextAsset: 1,
     promo: [],
@@ -205,7 +205,6 @@ export function roll(s, forced) {
   const n = forced || dice.reduce((a, b) => a + b, 0);
   const from = p.pos;
   s.lastRoll = n; s.lastDice = forced ? [n] : dice;
-  s.lastPayCf = null; // 這次擲骰經過發薪日時的每月現金流（練習模式用）
   const paydays = [];
   for (let i = 1; i <= n; i++) {
     const pos = (from + i) % B.length;
@@ -228,7 +227,6 @@ export function roll(s, forced) {
 
 function payday(s, p) {
   const cf = cashflow(s, p);
-  if (s.lastPayCf == null) s.lastPayCf = cf;
   const lines = [];
   if (cf >= 0) {
     p.cash += cf;

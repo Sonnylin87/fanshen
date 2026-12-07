@@ -5,7 +5,7 @@ import {
 } from './cards.js';
 import * as Snd from './sound.js';
 import { T, L, lang, setLang } from './i18n.js';
-import { botStep } from './bot.js';
+import { botStep, botMarket } from './bot.js';
 
 const SAVE = 'fanshen-save-v1';
 const fmt = G.fmt;
@@ -21,12 +21,10 @@ let help = null;         // 名詞解釋
 let stockQty = 1;
 let ringView = null;     // null = 跟著目前玩家；'inner' | 'outer'
 let confetti = 0;        // 撒花的時間戳
-let quiz = null;         // 練習模式：{ cf, wrong, show, items }
-// 自動模擬：S.auto = true 時所有玩家都由電腦操作
-const SPEEDS = [1, 2, 4, 8, 32];
-let speed = +localStorage.getItem('fanshen-speed') || 2;
-let paused = false;
-let autoRun = 0;         // 目前這個自動迴圈的編號（重新開始時舊迴圈會自己停）
+// 電腦玩家：p.bot = true 的玩家由 bot.js 操作
+const BOT_MS = 1300;     // 電腦每個動作之間停多久（讓人看得到卡片）
+let botRun = 0;          // 目前這個電腦迴圈的編號（重新開始時舊迴圈會自己停）
+let lastChange = 0;      // 畫面最後一次變動的時間
 let setup = loadSetup();
 
 // ── 名詞解釋（函式：切換語言後重新產生）──────────────────
@@ -62,15 +60,19 @@ function loadGame() {
     const s = JSON.parse(localStorage.getItem(SAVE));
     if (s) { // 舊版存檔補欄位
       s.promo = s.promo || []; s.lastDice = s.lastDice || [];
-      for (const p of s.players) { p.ring = p.ring || 'inner'; p.base = p.base || 0; if (p.dream === undefined) p.dream = null; }
+      for (const p of s.players) { p.ring = p.ring || 'inner'; p.base = p.base || 0; if (p.dream === undefined) p.dream = null; p.bot = !!p.bot; }
+      delete s.auto; delete s.practice;
     }
     return s;
   } catch (e) { return null; }
 }
 function loadSetup() {
-  try { const x = JSON.parse(localStorage.getItem('fanshen-setup')); if (x && x.rows) return x; } catch (e) {}
+  try {
+    const x = JSON.parse(localStorage.getItem('fanshen-setup'));
+    if (x && x.rows) { delete x.practice; x.vs = x.vs || 'friends'; return x; }
+  } catch (e) {}
   return {
-    count: 2, limit: 0, practice: false,
+    count: 2, limit: 0, vs: 'friends',
     rows: [0, 1, 2, 3].map((i) => ({ name: T(`玩家${i + 1}`, `Player ${i + 1}`), color: COLORS[i], avatar: AVATARS[i], jobId: JOBS[i * 2].id })),
   };
 }
@@ -94,16 +96,9 @@ function cellXY(i) {
   return [0, 24 - i];
 }
 
-const speedLabel = (v) => (v === 32 ? '⚡' : `${v}×`);
-const speedBtns = () => SPEEDS.map((v) => `<button class="${v === speed ? 'on' : ''}" data-act="speed" data-v="${v}">${speedLabel(v)}</button>`).join('');
-
-// 自動模擬控制列（固定在畫面上方，蓋在卡片視窗上面）
-function autoBarHTML() {
-  if (!S || !S.auto) return '';
-  return `<div class="autobar">🤖 ${S.phase === 'over' ? T('模擬結束', 'Finished') : paused ? T('暫停中', 'Paused') : T('自動模擬中', 'Auto-playing')}
-    ${S.phase === 'over' ? '' : `<button class="btn small" data-act="pause">${paused ? '▶' : '⏸'}</button>`}
-    <span class="speeds">${speedBtns()}</span></div>`;
-}
+const cpu = () => setup.vs === 'cpu';
+const isBotRow = (i) => cpu() && i > 0;
+const botMark = (p) => (p.bot ? ' 🤖' : '');
 
 // 右下角：靜音、語言
 function cornerHTML() {
@@ -122,7 +117,7 @@ function renderSetup() {
     return `
     <div class="prow" style="--c:${r.color}">
       <div class="prow-top">
-        <span class="big-avatar">${r.avatar}</span>
+        <span class="big-avatar">${r.avatar}</span>${isBotRow(i) ? `<span class="tag cpu">🤖 ${T('電腦', 'CPU')}</span>` : cpu() ? `<span class="tag">👤 ${T('你', 'You')}</span>` : ''}
         <input data-row="${i}" data-f="name" value="${esc(r.name)}" maxlength="10" aria-label="${T('名字', 'Name')}">
       </div>
       <div class="pick">${AVATARS.map((a) => `<button class="${a === r.avatar ? 'on' : ''}" data-act="pick" data-row="${i}" data-f="avatar" data-v="${a}">${a}</button>`).join('')}</div>
@@ -138,20 +133,19 @@ function renderSetup() {
     <p class="sub">${T('台灣版理財桌遊｜讓<b>被動收入</b>大於<b>每月支出</b>，就能翻身財務自由！',
       'A Taiwan money board game | Get your <b>passive income</b> above your <b>monthly expenses</b> and you are free!')}</p>
     ${saved && saved.phase !== 'over' ? `<button class="btn primary wide" data-act="continue">▶ ${T(`繼續上一局（第 ${saved.round} 輪）`, `Continue last game (round ${saved.round})`)}</button>` : ''}
-    <div class="count">${T('玩家人數', 'Players')}
-      ${[1, 2, 3, 4].map((n) => `<button class="${n === setup.count ? 'on' : ''}" data-act="count" data-v="${n}">${n}</button>`).join('')}
+    <div class="count">${T('對手', 'Mode')}
+      <button class="${cpu() ? '' : 'on'}" data-act="vs" data-v="friends">👥 ${T('真人', 'People')}</button>
+      <button class="${cpu() ? 'on' : ''}" data-act="vs" data-v="cpu">🤖 ${T('跟電腦玩', 'vs. computer')}</button>
     </div>
+    <div class="count">${cpu() ? T('人數（你 + 電腦）', 'Players (you + CPUs)') : T('玩家人數', 'Players')}
+      ${(cpu() ? [2, 3, 4] : [1, 2, 3, 4]).map((n) => `<button class="${n === setup.count ? 'on' : ''}" data-act="count" data-v="${n}">${n}</button>`).join('')}
+    </div>
+    ${cpu() ? `<p class="hint">${T('第一位是你，其他由電腦操作；電腦的頭像、職業也可以改。', 'The first seat is you; the computer plays the rest. You can change their avatars and jobs too.')}</p>` : ''}
     <div class="prows">${rows}</div>
     <div class="count">${T('回合上限', 'Round limit')} ${q('score')}
       ${[0, 15, 20, 30].map((n) => `<button class="${n === (setup.limit || 0) ? 'on' : ''}" data-act="limit" data-v="${n}">${n ? T(`${n} 輪`, `${n}`) : T('不限', 'None')}</button>`).join('')}
     </div>
-    <label class="toggle"><input type="checkbox" id="practiceChk" ${setup.practice ? 'checked' : ''}> 📝 ${T('練習模式', 'Practice mode')}<small>${T('發薪日先自己算每月現金流', 'work out your cash flow on payday')}</small></label>
     <button class="btn primary wide" data-act="start">${T('開始遊戲', 'Start game')}</button>
-    <div class="autobox">
-      <button class="btn wide" data-act="startauto">🤖 ${T('自動模擬：看電腦自己玩', 'Auto-play: watch the computer play')}</button>
-      <div class="count">${T('速度', 'Speed')} ${speedBtns()}</div>
-      <p class="hint">${T('選好人數和職業後按這裡，所有玩家都由電腦操作。可以隨時暫停、換速度。', 'Pick players and jobs, then tap here. The computer plays every seat; pause or change speed any time.')}</p>
-    </div>
     <details class="rules"><summary>${T('怎麼玩？', 'How to play')}</summary>
       <ol>${T(`
         <li>輪到你就擲骰子，在棋盤上前進。</li>
@@ -216,6 +210,7 @@ function centerHTML() {
   let btn = '';
   if (S.phase === 'over') btn = `<button class="btn primary" data-act="showover">🏆 ${T('看結果', 'Results')}</button>`;
   else if (busy) btn = `<div class="hint">${T('移動中…', 'Moving…')}</div>`;
+  else if (p.bot) btn = `<div class="hint">🤖 ${T('電腦思考中…', 'Computer is thinking…')}</div>`;
   else if (S.phase === 'roll') btn = `<button class="btn primary big" data-act="roll">🎲 ${T('擲骰子', 'Roll')}</button>`;
   else if (S.phase === 'free') btn = `<button class="btn primary big" data-act="end">✅ ${T('結束回合', 'End turn')}</button>`;
   else btn = `<button class="btn" data-act="reopen">${T('查看卡片', 'Show card')}</button>`;
@@ -224,11 +219,11 @@ function centerHTML() {
   const where = ringName(p.ring).slice(3);
   return `
     <div class="logo">${ringName(ring)}</div>
-    <div class="turn" style="--c:${p.color}"><span class="av">${p.avatar}</span> ${esc(p.name)}<small>${p.ring === 'outer' ? T('已財務自由', 'Financially free') : jobName(p)}</small></div>
+    <div class="turn" style="--c:${p.color}"><span class="av">${p.avatar}</span> ${esc(p.name)}${botMark(p)}<small>${p.ring === 'outer' ? T('已財務自由', 'Financially free') : jobName(p)}</small></div>
     ${ring !== p.ring ? `<div class="hint">${T(`（${esc(p.name)} 在${where}）`, `(${esc(p.name)} is in ${where})`)}</div>` : ''}
     <div class="die ${busy ? 'rolling' : ''}" id="die">${dice}</div>
     ${btn}
-    ${S.phase === 'free' && !busy ? `<div class="hint">${T('可以先借錢、賣股票、還債再結束', 'You can borrow, sell stocks or repay debts before ending')}</div>` : ''}`;
+    ${S.phase === 'free' && !busy && !p.bot ? `<div class="hint">${T('可以先借錢、賣股票、還債再結束', 'You can borrow, sell stocks or repay debts before ending')}</div>` : ''}`;
 }
 
 // 報表的每一行收入／支出：[名稱 HTML, 金額]
@@ -252,8 +247,6 @@ function expenseItems(p) {
 
 function statementHTML(p) {
   const exp = G.expenses(p), pas = G.passive(S, p), cf = G.cashflow(S, p);
-  const hide = quiz && p.id === S.cur; // 練習模式算現金流時，先把總數藏起來
-  const H = (html) => (hide ? '？' : html);
   const pct = exp ? Math.min(100, (pas / exp) * 100) : 0;
   const incRows = incomeItems(p).map(([n, v], i) => `<tr class="${i ? 'pas' : ''}"><td>${n}</td><td>${i ? sign(v) : fmt(v)}</td></tr>`);
   const expRows = expenseItems(p).map(([n, v]) => `<tr><td>${n}</td><td>${fmt(v)}</td></tr>`).join('');
@@ -279,15 +272,15 @@ function statementHTML(p) {
       ${p.out ? `<span class="tag out">${T('已破產', 'Bankrupt')}</span>` : ''}${p.skip ? `<span class="tag">${T('失業中', 'Unemployed')} ${p.skip}</span>` : ''}</div>
     <div class="kpis">
       <div class="kpi"><span>${T('現金', 'Cash')}</span><b>${fmt(p.cash)}</b></div>
-      <div class="kpi"><span>${T('每月現金流', 'Monthly cash flow')} ${q('cashflow')}</span><b class="${cf >= 0 ? 'up' : 'down'}">${H(sign(cf))}</b></div>
+      <div class="kpi"><span>${T('每月現金流', 'Monthly cash flow')} ${q('cashflow')}</span><b class="${cf >= 0 ? 'up' : 'down'}">${sign(cf)}</b></div>
     </div>
     ${p.ring === 'outer' ? outerGoalHTML(p) : `<div class="progress">
-      <div class="plabel">${T('財務自由進度', 'Road to freedom')} ${q('passive')}<span>${T('被動收入', 'Passive')} ${H(fmt(pas))} / ${T('總支出', 'Expenses')} ${H(fmt(exp))}</span></div>
+      <div class="plabel">${T('財務自由進度', 'Road to freedom')} ${q('passive')}<span>${T('被動收入', 'Passive')} ${fmt(pas)} / ${T('總支出', 'Expenses')} ${fmt(exp)}</span></div>
       <div class="bar"><i style="width:${pct}%"></i></div>
     </div>`}
     <div class="two">
-      <table><caption>${T('收入', 'Income')} ${H(fmt(G.income(S, p)))}</caption>${incRows.join('')}</table>
-      <table><caption>${T('支出', 'Expenses')} ${H(fmt(exp))}</caption>${expRows}</table>
+      <table><caption>${T('收入', 'Income')} ${fmt(G.income(S, p))}</caption>${incRows.join('')}</table>
+      <table><caption>${T('支出', 'Expenses')} ${fmt(exp)}</caption>${expRows}</table>
     </div>
     <h4>${T('資產', 'Assets')}</h4><ul class="list">${assets}</ul>
     <h4>${T('負債', 'Liabilities')}</h4><ul class="list">${debts}</ul>
@@ -314,8 +307,8 @@ function renderGame() {
   const p = G.cur(S);
   const chips = S.players.map((x) => `
     <button class="chip ${x.id === view ? 'on' : ''} ${x.out ? 'outp' : ''} ${x.id === S.cur ? 'cur' : ''}" style="--c:${x.color}" data-act="view" data-v="${x.id}">
-      ${x.avatar} ${esc(x.name)}${x.ring === 'outer' ? ' 🌈' : ''}<small>${fmt(x.cash)}</small></button>`).join('');
-  const canAct = G.canAct(S) && !busy && !S.pending;
+      ${x.avatar} ${esc(x.name)}${botMark(x)}${x.ring === 'outer' ? ' 🌈' : ''}<small>${fmt(x.cash)}</small></button>`).join('');
+  const canAct = G.canAct(S) && !busy && !S.pending && !p.bot;
   app.innerHTML = `
   <header class="top">
     <b>🏢 ${T('翻身吧！社畜', 'Clock Out Forever!')}</b>
@@ -340,7 +333,7 @@ function renderGame() {
       <h4>${T('紀錄', 'Log')}</h4>
       <ul class="log">${S.log.slice(0, 10).map((l) => `<li><small>${T(`第${l.r}輪`, `R${l.r}`)}</small> ${Le(l.text)}</li>`).join('')}</ul>
     </section>
-  </main>${cornerHTML()}${autoBarHTML()}`;
+  </main>${cornerHTML()}`;
   const panel = document.querySelector('.panel');
   if (panel) panel.scrollTop = keepScroll;
   renderModal();
@@ -358,7 +351,6 @@ function modalContent() {
     const [t, d] = glossary()[help];
     return cardBox('❓', t, `<p>${d}</p><button class="btn primary wide" data-act="closehelp">${T('懂了', 'Got it')}</button>`, '#8a5a3b');
   }
-  if (quiz) return quizHTML();
   if (S.phase === 'over' && !S.pending) return overHTML();
   const pd = S.pending;
   const p = G.cur(S);
@@ -432,27 +424,6 @@ function modalContent() {
       <ul class="offers">${rows}</ul><button class="btn primary wide" data-act="ack">${T('完成', 'Done')}</button>`, SQUARE_INFO.M.color);
   }
   return '';
-}
-
-// 練習模式：發薪日先自己算
-function quizHTML() {
-  const p = G.cur(S);
-  if (quiz.show) {
-    return cardBox('📝', T('答案', 'Answer'), `<p>${T('每月現金流 = 收入 − 支出', 'Cash flow = income − expenses')} = <b>${sign(quiz.cf)}</b></p>
-      <p class="hint">${T('收入：薪水 + 被動收入（房租、股息、生意）。支出：稅、生活費、房租或房貸、各種貸款、小孩。',
-        'Income: salary + passive income (rent, dividends, businesses). Expenses: taxes, living costs, rent or mortgage, loans, kids.')}</p>
-      <button class="btn primary wide" data-act="quizok">${T('知道了', 'Got it')}</button>`, SQUARE_INFO.P.color);
-  }
-  const table = (rows) => rows.map(([n, v]) => `<tr><td>${n}</td><td>${fmt(v)}</td></tr>`).join('');
-  return cardBox('📝', T('發薪日！先算算看', 'Payday! Do the math first'), `
-    <p>${p.avatar} ${T(`${esc(p.name)}，你的<b>每月現金流</b>（總收入 − 總支出）是多少？`, `${esc(p.name)}, what is your <b>monthly cash flow</b> (total income − total expenses)?`)}${q('cashflow')}</p>
-    <div class="two">
-      <table><caption>${T('收入', 'Income')}</caption>${table(quiz.items[0])}</table>
-      <table><caption>${T('支出', 'Expenses')}</caption>${table(quiz.items[1])}</table>
-    </div>
-    ${quiz.wrong ? `<p class="down">${T(`不對喔，再算一次（第 ${quiz.wrong} 次）。`, `Not quite, try again (miss #${quiz.wrong}).`)}</p>` : ''}
-    <div class="custom"><input id="quizIn" type="text" inputmode="numeric" placeholder="${T('例如 6000 或 -3000', 'e.g. 6000 or -3000')}"><button class="btn primary" data-act="quizgo">${T('送出', 'Check')}</button></div>
-    <button class="btn wide" data-act="quizpeek">${T('看答案', 'Show answer')}</button>`, SQUARE_INFO.P.color);
 }
 
 function dealHTML(p) {
@@ -591,7 +562,6 @@ function confettiHTML() {
 let menuOpen = false;
 function menuHTML() {
   return cardBox('☰', T('選單', 'Menu'), `
-    <button class="btn wide" data-act="togglepractice">📝 ${T('練習模式', 'Practice mode')}${sep()}${S.practice ? T('開', 'on') : T('關', 'off')}</button>
     <button class="btn wide" data-act="tosetup">${T('回到開始畫面（進度會保留）', 'Back to start screen (progress is saved)')}</button>
     <button class="btn warn wide" data-act="newgame">${T('放棄這局、重新開始', 'Quit this game and start over')}</button>
     <button class="btn primary wide" data-act="closemenu">${T('繼續玩', 'Keep playing')}</button>`, '#8a5a3b');
@@ -602,7 +572,9 @@ function renderModal() {
   if (!S) html = help ? modalContent() : '';
   else if (menuOpen && !help) html = menuHTML();
   else if (!busy && !(S.phase === 'over' && overClosed && !help)) html = modalContent();
-  modal.innerHTML = html ? `${confettiHTML()}<div class="sheet ${S && S.auto && S.phase !== 'over' ? 'auto' : ''}">${html}</div>` : '';
+  const bot = !menuOpen && !help && botActor();
+  const tag = bot ? `<div class="cputag" style="--c:${bot.color}">${bot.avatar} ${esc(bot.name)} 🤖 ${T('思考中…', 'is thinking…')}</div>` : '';
+  modal.innerHTML = html ? `${confettiHTML()}<div class="sheet ${bot ? 'cpu' : ''}">${tag}${html}</div>` : '';
   modal.classList.toggle('hidden', !html);
 }
 
@@ -613,34 +585,28 @@ function render() {
   renderGame();
 }
 
-// 自動模擬 4 倍速以上不出聲，不然太吵
-function sfx(name) { if (!(S && S.auto && speed >= 4)) Snd.play(name); }
+const sfx = (name) => Snd.play(name);
 
 function commit() {
   const wasBig = commit.last;
   const big = S && ((S.pending && S.pending.type === 'promote') || S.phase === 'over');
   if (big && !wasBig) { confetti = Date.now(); sfx(S.phase === 'over' && S.winner == null ? 'bad' : 'fanfare'); }
   commit.last = big;
+  // 市場收購：電腦先決定自己的資產要不要賣，真人的資產留給真人按
+  const pd = S && S.pending;
+  if (pd && pd.type === 'market' && !pd.botDone) { pd.botDone = true; botMarket(S); }
+  lastChange = Date.now();
   save(); render();
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-function toast(text) {
-  const el = document.createElement('div');
-  el.className = 'toast';
-  el.textContent = text;
-  document.body.appendChild(el);
-  setTimeout(() => el.remove(), 1600);
-}
-
 async function doRoll() {
   if (busy || S.phase !== 'roll') return;
   busy = true;
-  const spd = S.auto ? speed : 1;
+  const spd = 1;
   const p = G.cur(S);
   const from = p.pos;
-  const before = JSON.parse(JSON.stringify(p)); // 發薪日當下的報表（練習模式用）
   const nd = p.ring === 'outer' ? 2 : 1;
   ringView = null;
   render();
@@ -663,54 +629,68 @@ async function doRoll() {
   delete visPos[p.id];
   busy = false;
   view = p.id;
-  if (S.practice && !S.auto && S.lastPayCf != null && !p.out) quiz = { cf: S.lastPayCf, wrong: 0, items: [incomeItems(before), expenseItems(before)] };
   const sq = B[p.pos];
   sfx(p.out || sq === 'D' || sq === 'X' ? 'bad' : sq === 'P' || sq === 'R' ? '' : 'card');
   commit();
 }
 
-// 自動模擬迴圈：每一步之間停一下，讓人看得到卡片
-async function autoLoop() {
-  const id = ++autoRun;
-  while (id === autoRun && S && S.auto && S.phase !== 'over') {
-    await sleep(paused ? 200 : 1100 / speed);
-    if (id !== autoRun || !S || !S.auto) return;
-    if (paused || busy || help || menuOpen) continue;
+// 現在輪到誰按：喊價時是出價的人、晉升時是晉升的人；市場收購有真人的資產要賣時等真人
+function actor() {
+  const pd = S.pending;
+  if (pd && pd.type === 'auction') return G.auctionBidder(S);
+  if (pd && pd.type === 'promote') return S.players[pd.pid];
+  if (pd && pd.type === 'market' && pd.offers.some((o) => !o.sold && !S.players[o.pid].bot && S.players[o.pid].assets.some((a) => a.id === o.aid))) return null;
+  return G.cur(S);
+}
+// 輪到電腦就回傳那個電腦玩家，否則 null
+function botActor() {
+  if (!S || !S.players.some((x) => x.bot)) return null;
+  if (S.phase === 'over' && !S.pending) return null;
+  const a = actor();
+  return a && a.bot ? a : null;
+}
+
+// 電腦迴圈：輪到電腦時，畫面停一下再做一個動作
+async function botLoop() {
+  const id = ++botRun;
+  while (id === botRun && S && !(S.phase === 'over' && !S.pending)) {
+    await sleep(150);
+    if (id !== botRun || !S) return;
+    if (busy || help || menuOpen || Date.now() - lastChange < BOT_MS || !botActor()) continue;
+    if (S.phase === 'over') { G.ackInfo(S); commit(); continue; } // 遊戲在電腦的卡片上結束：關掉卡片顯示結果
     const r = botStep(S);
     if (r === 'roll') { await doRoll(); continue; }
-    view = S.cur;
+    if (r === 'end') { view = S.cur; stockQty = 1; ringView = null; }
     commit();
   }
-  // 遊戲在某張卡片上結束（例如轉讓成交剛好獲勝）：讓卡片停一下再關掉，顯示結果
-  if (id === autoRun && S && S.auto && S.phase === 'over' && S.pending) {
-    await sleep(1100 / speed);
-    if (id === autoRun && S && S.pending) { G.ackInfo(S); commit(); }
-  }
 }
 
-function startAuto() {
-  startGame(true);
-}
-
-function startGame(auto = false) {
+function startGame() {
   const rows = setup.rows.slice(0, setup.count);
-  S = G.newGame(rows.map((r, i) => ({ ...r, name: r.name.trim() || T(`玩家${i + 1}`, `Player ${i + 1}`) })), { roundLimit: setup.limit || 0, practice: !!setup.practice });
-  if (auto === true) { S.auto = true; paused = false; }
+  S = G.newGame(rows.map((r, i) => ({ ...r, bot: isBotRow(i), name: r.name.trim() || T(`玩家${i + 1}`, `Player ${i + 1}`) })), { roundLimit: setup.limit || 0 });
   ringView = null;
   G.startTurn(S);
-  view = 0; overClosed = false; sheet = null; quiz = null;
+  view = 0; overClosed = false; sheet = null;
   saveSetup();
   commit();
-  if (S.auto) autoLoop();
+  botLoop();
 }
 
 const actions = {
   count: (el) => { setup.count = +el.dataset.v; saveSetup(); render(); },
   pick: (el) => { setup.rows[+el.dataset.row][el.dataset.f] = el.dataset.v; saveSetup(); render(); },
-  start: () => startGame(false),
-  startauto: startAuto,
-  speed: (el) => { speed = +el.dataset.v; localStorage.setItem('fanshen-speed', speed); render(); },
-  pause: () => { paused = !paused; render(); },
+  start: startGame,
+  vs: (el) => {
+    setup.vs = el.dataset.v;
+    if (cpu() && setup.count < 2) setup.count = 2;
+    // 預設名字跟著換：玩家2 ↔ 電腦1
+    setup.rows.forEach((r, i) => {
+      if (!i) return;
+      if (cpu() && /^(玩家|Player )\d+$/.test(r.name)) r.name = T(`電腦${i}`, `CPU ${i}`);
+      if (!cpu() && /^(電腦|CPU )\d+$/.test(r.name)) r.name = T(`玩家${i + 1}`, `Player ${i + 1}`);
+    });
+    saveSetup(); render();
+  },
   limit: (el) => { setup.limit = +el.dataset.v; saveSetup(); render(); },
   ring: (el) => { ringView = el.dataset.v; render(); },
   dreampick: (el) => { G.chooseDream(S, +el.dataset.v); ringView = null; commit(); },
@@ -718,16 +698,7 @@ const actions = {
   buyouter: () => { if (G.buyOuter(S)) { Snd.play(S.pending && S.pending.icon === '🚀' ? 'buy' : 'bad'); commit(); } },
   mute: () => { Snd.toggleMute(); render(); },
   lang: () => { setLang(lang === 'en' ? 'zh' : 'en'); render(); },
-  quizgo: () => {
-    const el = document.getElementById('quizIn');
-    const v = Number(String(el.value).replace(/[,\s]|NT\$/gi, '').replace(/^[−–]/, '-'));
-    if (el.value.trim() !== '' && v === quiz.cf) { quiz = null; Snd.play('right'); toast(T('✅ 答對了！', '✅ Correct!')); render(); return; }
-    quiz.wrong++; Snd.play('wrong'); render();
-  },
-  quizpeek: () => { quiz.show = true; render(); },
-  quizok: () => { quiz = null; render(); },
-  togglepractice: () => { S.practice = !S.practice; save(); renderModal(); },
-  continue: () => { S = loadGame(); view = S.cur; overClosed = false; quiz = null; paused = false; render(); if (S.auto) autoLoop(); },
+  continue: () => { S = loadGame(); view = S.cur; overClosed = false; lastChange = Date.now(); render(); botLoop(); },
   help: (el) => { help = el.dataset.k; renderModal(); },
   closehelp: () => { help = null; renderModal(); },
   view: (el) => { view = +el.dataset.v; render(); },
@@ -758,31 +729,30 @@ const actions = {
   sellstock: (el) => { G.sellStock(S, el.dataset.sym, +el.dataset.v); commit(); },
   showover: () => { overClosed = false; render(); },
   closeover: () => { overClosed = true; render(); },
-  newgame: () => { autoRun++; menuOpen = false; quiz = null; localStorage.removeItem(SAVE); S = null; render(); },
+  newgame: () => { botRun++; menuOpen = false; localStorage.removeItem(SAVE); S = null; render(); },
   menu: () => { sheet = null; menuOpen = true; renderModal(); },
   closemenu: () => { menuOpen = false; render(); },
-  tosetup: () => { autoRun++; menuOpen = false; quiz = null; save(); S = null; render(); },
+  tosetup: () => { botRun++; menuOpen = false; save(); S = null; render(); },
 };
 
-const AUTO_OK = new Set(['view', 'ring', 'help', 'closehelp', 'menu', 'closemenu', 'tosetup', 'newgame', 'mute', 'lang', 'speed', 'pause', 'showover', 'closeover', 'togglepractice']);
+// 輪到電腦時，只能按這些（看報表、切棋盤、名詞解釋、選單…），不能替電腦按卡片
+const BOT_OK = new Set(['view', 'ring', 'help', 'closehelp', 'menu', 'closemenu', 'tosetup', 'newgame', 'mute', 'lang', 'showover', 'closeover']);
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const f = actions[el.dataset.act];
-  if (S && S.auto && S.phase !== 'over' && !AUTO_OK.has(el.dataset.act)) { e.preventDefault(); return; } // 自動模擬時不能替電腦按
+  if (botActor() && !BOT_OK.has(el.dataset.act)) { e.preventDefault(); return; }
   if (f) { e.preventDefault(); f(el); }
 });
 
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
-  if (e.target.id === 'quizIn') actions.quizgo();
   if (e.target.id === 'bidIn') actions.bidc();
 });
 
 document.addEventListener('input', (e) => {
   const el = e.target;
-  if (el.id === 'practiceChk') { setup.practice = el.checked; saveSetup(); return; }
   if (el.dataset.row == null) return;
   setup.rows[+el.dataset.row][el.dataset.f] = el.value;
   saveSetup();

@@ -6,7 +6,7 @@ import { botStep } from '../js/bot.js';
 const N = +process.argv[2] || 4, GAMES = +process.argv[3] || 400;
 const byJob = {}, byReason = {}; let rounds = [], promoR = [];
 for (let g = 0; g < GAMES; g++) {
-  const s = G.newGame(Array.from({ length: N }, (_, i) => ({ name: 'P' + i, color: '', avatar: '', jobId: JOBS[(g * N + i) % 8].id })));
+  const s = G.newGame(Array.from({ length: N }, (_, i) => ({ name: 'P' + i, bot: true, color: '', avatar: '', jobId: JOBS[(g * N + i) % 8].id })));
   G.startTurn(s);
   let t = 0;
   while (s.phase !== 'over' && t++ < 5000) {
