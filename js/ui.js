@@ -5,6 +5,7 @@ import {
 } from './cards.js';
 import * as Snd from './sound.js';
 import { T, L, lang, setLang } from './i18n.js';
+import { botStep } from './bot.js';
 
 const SAVE = 'fanshen-save-v1';
 const fmt = G.fmt;
@@ -21,6 +22,11 @@ let stockQty = 1;
 let ringView = null;     // null = 跟著目前玩家；'inner' | 'outer'
 let confetti = 0;        // 撒花的時間戳
 let quiz = null;         // 練習模式：{ cf, wrong, show, items }
+// 自動模擬：S.auto = true 時所有玩家都由電腦操作
+const SPEEDS = [1, 2, 4, 8, 32];
+let speed = +localStorage.getItem('fanshen-speed') || 2;
+let paused = false;
+let autoRun = 0;         // 目前這個自動迴圈的編號（重新開始時舊迴圈會自己停）
 let setup = loadSetup();
 
 // ── 名詞解釋（函式：切換語言後重新產生）──────────────────
@@ -88,6 +94,17 @@ function cellXY(i) {
   return [0, 24 - i];
 }
 
+const speedLabel = (v) => (v === 32 ? '⚡' : `${v}×`);
+const speedBtns = () => SPEEDS.map((v) => `<button class="${v === speed ? 'on' : ''}" data-act="speed" data-v="${v}">${speedLabel(v)}</button>`).join('');
+
+// 自動模擬控制列（固定在畫面上方，蓋在卡片視窗上面）
+function autoBarHTML() {
+  if (!S || !S.auto) return '';
+  return `<div class="autobar">🤖 ${S.phase === 'over' ? T('模擬結束', 'Finished') : paused ? T('暫停中', 'Paused') : T('自動模擬中', 'Auto-playing')}
+    ${S.phase === 'over' ? '' : `<button class="btn small" data-act="pause">${paused ? '▶' : '⏸'}</button>`}
+    <span class="speeds">${speedBtns()}</span></div>`;
+}
+
 // 右下角：靜音、語言
 function cornerHTML() {
   return `<div class="corner">
@@ -130,6 +147,11 @@ function renderSetup() {
     </div>
     <label class="toggle"><input type="checkbox" id="practiceChk" ${setup.practice ? 'checked' : ''}> 📝 ${T('練習模式', 'Practice mode')}<small>${T('發薪日先自己算每月現金流', 'work out your cash flow on payday')}</small></label>
     <button class="btn primary wide" data-act="start">${T('開始遊戲', 'Start game')}</button>
+    <div class="autobox">
+      <button class="btn wide" data-act="startauto">🤖 ${T('自動模擬：看電腦自己玩', 'Auto-play: watch the computer play')}</button>
+      <div class="count">${T('速度', 'Speed')} ${speedBtns()}</div>
+      <p class="hint">${T('選好人數和職業後按這裡，所有玩家都由電腦操作。可以隨時暫停、換速度。', 'Pick players and jobs, then tap here. The computer plays every seat; pause or change speed any time.')}</p>
+    </div>
     <details class="rules"><summary>${T('怎麼玩？', 'How to play')}</summary>
       <ol>${T(`
         <li>輪到你就擲骰子，在棋盤上前進。</li>
@@ -318,7 +340,7 @@ function renderGame() {
       <h4>${T('紀錄', 'Log')}</h4>
       <ul class="log">${S.log.slice(0, 10).map((l) => `<li><small>${T(`第${l.r}輪`, `R${l.r}`)}</small> ${Le(l.text)}</li>`).join('')}</ul>
     </section>
-  </main>${cornerHTML()}`;
+  </main>${cornerHTML()}${autoBarHTML()}`;
   const panel = document.querySelector('.panel');
   if (panel) panel.scrollTop = keepScroll;
   renderModal();
@@ -580,7 +602,7 @@ function renderModal() {
   if (!S) html = help ? modalContent() : '';
   else if (menuOpen && !help) html = menuHTML();
   else if (!busy && !(S.phase === 'over' && overClosed && !help)) html = modalContent();
-  modal.innerHTML = html ? `${confettiHTML()}<div class="sheet">${html}</div>` : '';
+  modal.innerHTML = html ? `${confettiHTML()}<div class="sheet ${S && S.auto && S.phase !== 'over' ? 'auto' : ''}">${html}</div>` : '';
   modal.classList.toggle('hidden', !html);
 }
 
@@ -591,10 +613,13 @@ function render() {
   renderGame();
 }
 
+// 自動模擬 4 倍速以上不出聲，不然太吵
+function sfx(name) { if (!(S && S.auto && speed >= 4)) Snd.play(name); }
+
 function commit() {
   const wasBig = commit.last;
   const big = S && ((S.pending && S.pending.type === 'promote') || S.phase === 'over');
-  if (big && !wasBig) { confetti = Date.now(); Snd.play(S.phase === 'over' && S.winner == null ? 'bad' : 'fanfare'); }
+  if (big && !wasBig) { confetti = Date.now(); sfx(S.phase === 'over' && S.winner == null ? 'bad' : 'fanfare'); }
   commit.last = big;
   save(); render();
 }
@@ -612,6 +637,7 @@ function toast(text) {
 async function doRoll() {
   if (busy || S.phase !== 'roll') return;
   busy = true;
+  const spd = S.auto ? speed : 1;
   const p = G.cur(S);
   const from = p.pos;
   const before = JSON.parse(JSON.stringify(p)); // 發薪日當下的報表（練習模式用）
@@ -620,43 +646,71 @@ async function doRoll() {
   render();
   const die = document.getElementById('die');
   const face = () => DIE[1 + Math.floor(Math.random() * 6)];
-  for (let k = 0; k < 8; k++) { if (die) die.textContent = nd === 2 ? face() + face() : face(); Snd.play('tick'); await sleep(60); }
+  for (let k = 0; k < 8; k++) { if (die) die.textContent = nd === 2 ? face() + face() : face(); sfx('tick'); await sleep(60 / spd); }
   const r = G.roll(S);
   save();
   if (die) die.textContent = S.lastDice.map((d) => DIE[d]).join('');
-  await sleep(250);
+  await sleep(250 / spd);
   const B = p.ring === 'outer' ? OUTER_BOARD : INNER_BOARD;
   for (let i = 1; i <= r.roll; i++) {
     const pos = (from + i) % B.length;
     visPos[p.id] = pos;
     const t = document.getElementById('tokens');
     if (t) t.innerHTML = tokensSVG();
-    Snd.play(B[pos] === 'P' || B[pos] === 'R' ? 'ding' : 'step');
-    await sleep(220);
+    sfx(B[pos] === 'P' || B[pos] === 'R' ? 'ding' : 'step');
+    await sleep(220 / spd);
   }
   delete visPos[p.id];
   busy = false;
   view = p.id;
-  if (S.practice && S.lastPayCf != null && !p.out) quiz = { cf: S.lastPayCf, wrong: 0, items: [incomeItems(before), expenseItems(before)] };
+  if (S.practice && !S.auto && S.lastPayCf != null && !p.out) quiz = { cf: S.lastPayCf, wrong: 0, items: [incomeItems(before), expenseItems(before)] };
   const sq = B[p.pos];
-  Snd.play(p.out || sq === 'D' || sq === 'X' ? 'bad' : sq === 'P' || sq === 'R' ? '' : 'card');
+  sfx(p.out || sq === 'D' || sq === 'X' ? 'bad' : sq === 'P' || sq === 'R' ? '' : 'card');
   commit();
 }
 
-function startGame() {
+// 自動模擬迴圈：每一步之間停一下，讓人看得到卡片
+async function autoLoop() {
+  const id = ++autoRun;
+  while (id === autoRun && S && S.auto && S.phase !== 'over') {
+    await sleep(paused ? 200 : 1100 / speed);
+    if (id !== autoRun || !S || !S.auto) return;
+    if (paused || busy || help || menuOpen) continue;
+    const r = botStep(S);
+    if (r === 'roll') { await doRoll(); continue; }
+    view = S.cur;
+    commit();
+  }
+  // 遊戲在某張卡片上結束（例如轉讓成交剛好獲勝）：讓卡片停一下再關掉，顯示結果
+  if (id === autoRun && S && S.auto && S.phase === 'over' && S.pending) {
+    await sleep(1100 / speed);
+    if (id === autoRun && S && S.pending) { G.ackInfo(S); commit(); }
+  }
+}
+
+function startAuto() {
+  startGame(true);
+}
+
+function startGame(auto = false) {
   const rows = setup.rows.slice(0, setup.count);
   S = G.newGame(rows.map((r, i) => ({ ...r, name: r.name.trim() || T(`玩家${i + 1}`, `Player ${i + 1}`) })), { roundLimit: setup.limit || 0, practice: !!setup.practice });
+  if (auto === true) { S.auto = true; paused = false; }
   ringView = null;
   G.startTurn(S);
   view = 0; overClosed = false; sheet = null; quiz = null;
   saveSetup();
   commit();
+  if (S.auto) autoLoop();
 }
 
 const actions = {
   count: (el) => { setup.count = +el.dataset.v; saveSetup(); render(); },
   pick: (el) => { setup.rows[+el.dataset.row][el.dataset.f] = el.dataset.v; saveSetup(); render(); },
-  start: startGame,
+  start: () => startGame(false),
+  startauto: startAuto,
+  speed: (el) => { speed = +el.dataset.v; localStorage.setItem('fanshen-speed', speed); render(); },
+  pause: () => { paused = !paused; render(); },
   limit: (el) => { setup.limit = +el.dataset.v; saveSetup(); render(); },
   ring: (el) => { ringView = el.dataset.v; render(); },
   dreampick: (el) => { G.chooseDream(S, +el.dataset.v); ringView = null; commit(); },
@@ -673,7 +727,7 @@ const actions = {
   quizpeek: () => { quiz.show = true; render(); },
   quizok: () => { quiz = null; render(); },
   togglepractice: () => { S.practice = !S.practice; save(); renderModal(); },
-  continue: () => { S = loadGame(); view = S.cur; overClosed = false; quiz = null; render(); },
+  continue: () => { S = loadGame(); view = S.cur; overClosed = false; quiz = null; paused = false; render(); if (S.auto) autoLoop(); },
   help: (el) => { help = el.dataset.k; renderModal(); },
   closehelp: () => { help = null; renderModal(); },
   view: (el) => { view = +el.dataset.v; render(); },
@@ -704,16 +758,19 @@ const actions = {
   sellstock: (el) => { G.sellStock(S, el.dataset.sym, +el.dataset.v); commit(); },
   showover: () => { overClosed = false; render(); },
   closeover: () => { overClosed = true; render(); },
-  newgame: () => { menuOpen = false; quiz = null; localStorage.removeItem(SAVE); S = null; render(); },
+  newgame: () => { autoRun++; menuOpen = false; quiz = null; localStorage.removeItem(SAVE); S = null; render(); },
   menu: () => { sheet = null; menuOpen = true; renderModal(); },
   closemenu: () => { menuOpen = false; render(); },
-  tosetup: () => { menuOpen = false; quiz = null; save(); S = null; render(); },
+  tosetup: () => { autoRun++; menuOpen = false; quiz = null; save(); S = null; render(); },
 };
+
+const AUTO_OK = new Set(['view', 'ring', 'help', 'closehelp', 'menu', 'closemenu', 'tosetup', 'newgame', 'mute', 'lang', 'speed', 'pause', 'showover', 'closeover', 'togglepractice']);
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
   if (!el) return;
   const f = actions[el.dataset.act];
+  if (S && S.auto && S.phase !== 'over' && !AUTO_OK.has(el.dataset.act)) { e.preventDefault(); return; } // 自動模擬時不能替電腦按
   if (f) { e.preventDefault(); f(el); }
 });
 
