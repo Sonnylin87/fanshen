@@ -196,3 +196,4 @@ h4 { margin: 12px 0 4px; font-size: 14px; }
 }
 .sheet.cpu .card-b .btn, .sheet.cpu .card-b input { opacity: .55; pointer-events: none; }
 .sheet.cpu .card-b .q { pointer-events: auto; }
+.credit { text-align: center; color: var(--muted); font-size: 13px; margin: 24px 0 0; }

@@ -164,6 +164,7 @@ function renderSetup() {
       </ol>
       <p class="hint">${T('提示：薪水高的人支出也高。薪水低反而比較容易翻身？', 'Tip: big salaries come with big expenses. Maybe a small salary is easier to escape?')}</p>
     </details>
+    <p class="credit">${T('製作人：林尚謙', 'Producer: 林尚謙')}</p>
   </div>`;
 }
 
