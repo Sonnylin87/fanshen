@@ -132,6 +132,7 @@ function renderSetup() {
     <p class="sub">${T('台灣版理財桌遊｜讓<b>被動收入</b>大於<b>每月支出</b>，就能翻身財務自由！',
       'A Taiwan money board game | Get your <b>passive income</b> above your <b>monthly expenses</b> and you are free!')}</p>
     ${saved && saved.phase !== 'over' ? `<button class="btn primary wide" data-act="continue">▶ ${T(`繼續上一局（第 ${saved.round} 輪）`, `Continue last game (round ${saved.round})`)}</button>` : ''}
+    <button class="btn small" data-act="backup">💾 ${T('存檔備份／讀取存檔碼', 'Save backup / load code')}</button>
     <div class="count">${T('對手', 'Mode')}
       <button class="${cpu() ? '' : 'on'}" data-act="vs" data-v="friends">👥 ${T('真人', 'People')}</button>
       <button class="${cpu() ? 'on' : ''}" data-act="vs" data-v="cpu">🤖 ${T('跟電腦玩', 'vs. computer')}</button>
@@ -446,12 +447,15 @@ function dealHTML(p) {
       <div class="facts"><div>${T('每張', 'Per lot')} <b>${fmt(c.price)}</b></div><div>${yieldTxt}</div>
       ${own ? `<div>${T(`你已經有 ${own.qty} 張（平均成本 ${fmt(own.avg)}）`, `You already own ${lots(own.qty)} (avg cost ${fmt(own.avg)})`)}</div>` : ''}</div>
       ${maxLoan >= 1 ? `
-      <div class="qty"><button class="btn small" data-act="qty" data-v="-10">-10</button><button class="btn small" data-act="qty" data-v="-1">-1</button>
-        <b>${lots(stockQty)}</b><button class="btn small" data-act="qty" data-v="1">+1</button><button class="btn small" data-act="qty" data-v="10">+10</button></div>
+      <div class="qty"><button class="btn small" data-hold="-10">-10</button><button class="btn small" data-hold="-1">-1</button>
+        <input id="qtyIn" type="number" inputmode="numeric" min="1" max="${maxLoan}" value="${stockQty}"><button class="btn small" data-hold="1">+1</button><button class="btn small" data-hold="10">+10</button></div>
+      <p class="hint center-t">${T('按住 ± 會越加越快；也可以直接輸入張數', 'Hold ± to speed up, or type a number')}</p>
+      <div class="row qtymax">${maxCash >= 1 ? `<button class="btn small" data-act="qtyset" data-v="${maxCash}">${T(`現金買滿 ${maxCash.toLocaleString()} 張`, `Max with cash: ${maxCash.toLocaleString()}`)}</button>` : ''}
+        ${maxLoan > maxCash ? `<button class="btn small" data-act="qtyset" data-v="${maxLoan}">${T(`借錢買滿 ${maxLoan.toLocaleString()} 張`, `Max with loan: ${maxLoan.toLocaleString()}`)}</button>` : ''}</div>
       <p class="center-t">${T('總共', 'Total')} <b>${fmt(cost)}</b>${st.div ? T(`，每月配息 +${fmt(st.div * stockQty)}`, `, dividends +${fmt(st.div * stockQty)}/month`) : ''}</p>
       ${need === 0 ? `<button class="btn primary wide" data-act="buystock">${T('買進', 'Buy')}</button>` :
         `<button class="btn warn wide" data-act="buystock" data-loan="1">${T(`借 ${fmt(need * LOAN_UNIT)} 買進`, `Borrow ${fmt(need * LOAN_UNIT)} and buy`)} ${q('loan')}</button>`}
-      <p class="hint">${T(`現金最多買 ${maxCash} 張。`, `With cash alone you can buy ${lots(maxCash)}.`)}</p>` : `<p class="hint">${T('錢不夠買一張。', "You can't afford a single lot.")}</p>`}
+      ` : `<p class="hint">${T('錢不夠買一張。', "You can't afford a single lot.")}</p>`}
       ${own ? `<p class="hint">${T('要賣股票：先按「不買」，再到「💼 理財操作」用現在的市價賣。', 'To sell: tap "Pass", then use 💼 money moves to sell at the current price.')}</p>` : ''}
       <button class="btn wide" data-act="pass">${T('不買', 'Pass')}</button>`, SQUARE_INFO.O.color);
   }
@@ -561,19 +565,40 @@ function confettiHTML() {
 }
 
 let menuOpen = false;
+let backupOpen = false;
 function menuHTML() {
   return cardBox('☰', T('選單', 'Menu'), `
     <button class="btn wide" data-act="tosetup">${T('回到開始畫面（進度會保留）', 'Back to start screen (progress is saved)')}</button>
+    <button class="btn wide" data-act="backup">💾 ${T('備份存檔（複製存檔碼）', 'Back up save (copy save code)')}</button>
     <button class="btn warn wide" data-act="newgame">${T('放棄這局、重新開始', 'Quit this game and start over')}</button>
     <button class="btn primary wide" data-act="closemenu">${T('繼續玩', 'Keep playing')}</button>`, '#8a5a3b');
 }
 
+// 存檔碼：整個遊戲狀態的 JSON 轉成 base64（支援中文），可以貼到別台手機或留著備份
+const toCode = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o))));
+const fromCode = (c) => JSON.parse(decodeURIComponent(escape(atob(c.replace(/\s+/g, '')))));
+function backupHTML() {
+  const has = !!S || !!localStorage.getItem(SAVE);
+  const code = S ? toCode(S) : (localStorage.getItem(SAVE) ? toCode(JSON.parse(localStorage.getItem(SAVE))) : '');
+  return cardBox('💾', T('存檔備份', 'Save backup'), `
+    ${has ? `<p class="hint">${T('遊戲本來就會自動存在這個瀏覽器。怕清除瀏覽資料或換手機，就把下面的存檔碼複製起來（貼到 LINE 記事本之類的地方）。',
+      'The game already autosaves in this browser. To be safe (clearing data, switching phones), copy this save code somewhere.')}</p>
+    <textarea id="codeOut" class="code" readonly>${code}</textarea>
+    <button class="btn primary wide" data-act="copycode">📋 ${T('複製存檔碼', 'Copy save code')}</button>` : ''}
+    <h4>${T('讀取存檔碼', 'Load a save code')}</h4>
+    <p class="hint">${T('貼上之前複製的存檔碼，會取代目前的進度。', 'Paste a code you copied earlier. This replaces the current progress.')}</p>
+    <textarea id="codeIn" class="code" placeholder="${T('貼在這裡', 'Paste here')}"></textarea>
+    <button class="btn wide" data-act="loadcode">📥 ${T('讀取', 'Load')}</button>
+    <button class="btn wide" data-act="closebackup">${T('關閉', 'Close')}</button>`, '#8a5a3b');
+}
+
 function renderModal() {
   let html = '';
-  if (!S) html = help ? modalContent() : '';
+  if (backupOpen && !help) html = backupHTML();
+  else if (!S) html = help ? modalContent() : '';
   else if (menuOpen && !help) html = menuHTML();
   else if (!busy && !(S.phase === 'over' && overClosed && !help)) html = modalContent();
-  const bot = !menuOpen && !help && botActor();
+  const bot = !menuOpen && !backupOpen && !help && botActor();
   const tag = bot ? `<div class="cputag" style="--c:${bot.color}">${bot.avatar} ${esc(bot.name)} 🤖 ${T('思考中…', 'is thinking…')}</div>` : '';
   modal.innerHTML = html ? `${confettiHTML()}<div class="sheet ${bot ? 'cpu' : ''}">${tag}${html}</div>` : '';
   modal.classList.toggle('hidden', !html);
@@ -657,7 +682,7 @@ async function botLoop() {
   while (id === botRun && S && !(S.phase === 'over' && !S.pending)) {
     await sleep(150);
     if (id !== botRun || !S) return;
-    if (busy || help || menuOpen || Date.now() - lastChange < BOT_MS || !botActor()) continue;
+    if (busy || help || menuOpen || backupOpen || Date.now() - lastChange < BOT_MS || !botActor()) continue;
     if (S.phase === 'over') { G.ackInfo(S); commit(); continue; } // 遊戲在電腦的卡片上結束：關掉卡片顯示結果
     const r = botStep(S);
     if (r === 'roll') { await doRoll(); continue; }
@@ -709,7 +734,26 @@ const actions = {
   ackskip: () => { G.ackSkip(S); view = S.cur; ringView = null; commit(); },
   ack: () => { G.ackInfo(S); commit(); },
   deal: (el) => { stockQty = 1; G.chooseDeal(S, el.dataset.v); Snd.play('card'); commit(); },
-  qty: (el) => { stockQty = Math.max(1, stockQty + +el.dataset.v); render(); },
+  qtyset: (el) => { stockQty = Math.max(1, +el.dataset.v); render(); },
+  backup: () => { menuOpen = false; backupOpen = true; renderModal(); },
+  closebackup: () => { backupOpen = false; render(); },
+  copycode: () => {
+    const ta = document.getElementById('codeOut');
+    const done = () => { const b = document.querySelector('[data-act="copycode"]'); if (b) b.textContent = T('✅ 已複製', '✅ Copied'); };
+    if (navigator.clipboard) navigator.clipboard.writeText(ta.value).then(done, () => { ta.select(); document.execCommand('copy'); done(); });
+    else { ta.select(); document.execCommand('copy'); done(); }
+  },
+  loadcode: () => {
+    const ta = document.getElementById('codeIn');
+    let s;
+    try { s = fromCode(ta.value); } catch (e) { s = null; }
+    if (!s || !Array.isArray(s.players)) { ta.classList.add('bad'); return; }
+    botRun++;
+    localStorage.setItem(SAVE, JSON.stringify(s));
+    backupOpen = false;
+    S = loadGame(); view = S.cur; overClosed = false; sheet = null; lastChange = Date.now();
+    render(); botLoop();
+  },
   buystock: (el) => { if (G.buyStock(S, stockQty, !!el.dataset.loan)) { Snd.play('buy'); commit(); } },
   buydeal: (el) => { if (G.buyDeal(S, !!el.dataset.loan)) { Snd.play('buy'); commit(); } },
   pass: () => { G.passDeal(S); commit(); },
@@ -737,7 +781,7 @@ const actions = {
 };
 
 // 輪到電腦時，只能按這些（看報表、切棋盤、名詞解釋、選單…），不能替電腦按卡片
-const BOT_OK = new Set(['view', 'ring', 'help', 'closehelp', 'menu', 'closemenu', 'tosetup', 'newgame', 'mute', 'lang', 'showover', 'closeover']);
+const BOT_OK = new Set(['backup', 'closebackup', 'copycode', 'view', 'ring', 'help', 'closehelp', 'menu', 'closemenu', 'tosetup', 'newgame', 'mute', 'lang', 'showover', 'closeover']);
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-act]');
@@ -750,6 +794,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   if (e.target.id === 'bidIn') actions.bidc();
+  if (e.target.id === 'qtyIn') e.target.blur();
 });
 
 document.addEventListener('input', (e) => {
@@ -758,6 +803,33 @@ document.addEventListener('input', (e) => {
   setup.rows[+el.dataset.row][el.dataset.f] = el.value;
   saveSetup();
   if (el.tagName === 'SELECT') render();
+});
+
+// 按住 ± 張數按鈕：先跳一次，0.4 秒後開始連續加，按越久每次加越多（最多一次 ×10000）
+let holdTimer = null;
+function stopHold() { clearTimeout(holdTimer); holdTimer = null; }
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('[data-hold]');
+  if (!el || botActor()) return;
+  e.preventDefault();
+  const base = +el.dataset.hold, t0 = Date.now();
+  const bump = (d) => { stockQty = Math.max(1, stockQty + d); render(); };
+  stopHold();
+  bump(base);
+  const tick = () => {
+    const mult = Math.min(10000, 10 ** Math.floor((Date.now() - t0 - 400) / 1200));
+    bump(base * mult);
+    holdTimer = setTimeout(tick, 80);
+  };
+  holdTimer = setTimeout(tick, 400);
+});
+['pointerup', 'pointercancel', 'blur'].forEach((ev) => window.addEventListener(ev, stopHold));
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-hold]')) e.preventDefault(); });
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'qtyIn' || botActor()) return;
+  const v = Math.floor(+e.target.value);
+  if (v >= 1) stockQty = v;
+  render();
 });
 
 // 測試用
