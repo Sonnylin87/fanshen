@@ -202,3 +202,15 @@ h4 { margin: 12px 0 4px; font-size: 14px; }
 .qtymax { justify-content: center; }
 textarea.code { width: 100%; box-sizing: border-box; height: 80px; font-size: 11px; font-family: monospace; border: 2px solid var(--line); border-radius: 10px; padding: 6px; word-break: break-all; }
 textarea.code.bad { border-color: var(--down); }
+
+/* 存檔列表 */
+.saves { background: var(--card); border: 2px solid var(--line); border-radius: 14px; padding: 10px; margin: 0 0 16px; }
+.saveshead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; color: var(--brown); }
+.slot { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); padding: 6px 0; }
+.slot.done { opacity: .65; }
+.slotmain { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 4px; font: inherit; color: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 2px; border-radius: 8px; }
+.slotmain:hover { background: var(--bg); }
+.slotmain b { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slotmain span { font-size: 14px; }
+.slotmain small { color: var(--muted); font-size: 12px; }
+.slotbtns { display: flex; gap: 4px; flex-shrink: 0; }

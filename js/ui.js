@@ -7,7 +7,8 @@ import * as Snd from './sound.js';
 import { T, L, lang, setLang } from './i18n.js';
 import { botStep, botMarket } from './bot.js';
 
-const SAVE = 'fanshen-save-v1';
+const OLD_SAVE = 'fanshen-save-v1'; // 舊版只有一個存檔
+const SLOT = 'fanshen-slot-';       // 新版：每一局一個存檔（像 Minecraft 的世界列表）
 const fmt = G.fmt;
 const app = document.getElementById('app');
 const modal = document.getElementById('modal');
@@ -55,18 +56,44 @@ function glossary() {
 }
 
 // ── 存讀檔 ──────────────────────────────────────────────
-function save() { try { localStorage.setItem(SAVE, JSON.stringify(S)); } catch (e) {} }
-function loadGame() {
-  try {
-    const s = JSON.parse(localStorage.getItem(SAVE));
-    if (s) { // 舊版存檔補欄位
-      s.promo = s.promo || []; s.lastDice = s.lastDice || [];
-      for (const p of s.players) { p.ring = p.ring || 'inner'; p.base = p.base || 0; if (p.dream === undefined) p.dream = null; p.bot = !!p.bot; }
-      delete s.auto; delete s.practice;
-    }
-    return s;
-  } catch (e) { return null; }
+// 每局存在 fanshen-slot-<id>；S.meta = { id, name, created, updated }
+function fixSave(s) { // 舊版存檔補欄位
+  s.promo = s.promo || []; s.lastDice = s.lastDice || [];
+  for (const p of s.players) { p.ring = p.ring || 'inner'; p.base = p.base || 0; if (p.dream === undefined) p.dream = null; p.bot = !!p.bot; }
+  delete s.auto; delete s.practice;
+  return s;
 }
+function newMeta(name) {
+  const n = (+localStorage.getItem(SLOT + 'count') || 0) + 1;
+  localStorage.setItem(SLOT + 'count', n);
+  const now = Date.now();
+  return { id: now.toString(36) + Math.random().toString(36).slice(2, 6), name: name || T(`第 ${n} 局`, `Game ${n}`), created: now, updated: now };
+}
+function writeSlot(s) {
+  try { localStorage.setItem(SLOT + s.meta.id, JSON.stringify(s)); return true; } catch (e) { return false; }
+}
+function save() { if (S) { S.meta.updated = Date.now(); writeSlot(S); } }
+function loadSlot(id) {
+  try { const s = JSON.parse(localStorage.getItem(SLOT + id)); return s && Array.isArray(s.players) ? fixSave(s) : null; } catch (e) { return null; }
+}
+function listSaves() {
+  // 舊版的單一存檔搬進列表
+  try {
+    const old = JSON.parse(localStorage.getItem(OLD_SAVE));
+    if (old && Array.isArray(old.players)) { old.meta = newMeta(); if (writeSlot(old)) localStorage.removeItem(OLD_SAVE); }
+    else localStorage.removeItem(OLD_SAVE);
+  } catch (e) { localStorage.removeItem(OLD_SAVE); }
+  const out = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (!k.startsWith(SLOT) || k === SLOT + 'count') continue;
+    const s = loadSlot(k.slice(SLOT.length));
+    if (s && s.meta) out.push(s);
+  }
+  return out.sort((a, b) => b.meta.updated - a.meta.updated);
+}
+const delSlot = (id) => localStorage.removeItem(SLOT + id);
+let delArm = null; // 刪除要按兩次：第一次按記下 id
 function loadSetup() {
   try {
     const x = JSON.parse(localStorage.getItem('fanshen-setup'));
@@ -108,8 +135,34 @@ function toolBtns(cls = '') {
 }
 
 // ══ 開局畫面 ═════════════════════════════════════════════
+// 存檔列表：最近玩的在最上面，每局可以繼續、改名、備份、刪除
+function savesHTML(saves) {
+  const when = (t) => { const d = new Date(t); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  const rows = saves.map((s) => {
+    const id = s.meta.id, done = s.phase === 'over';
+    const status = done ? T('🏁 已結束', '🏁 Finished') : (s.roundLimit ? T(`第 ${s.round} / ${s.roundLimit} 輪`, `Round ${s.round} / ${s.roundLimit}`) : roundText(s.round));
+    return `<div class="slot ${done ? 'done' : ''}">
+      <button class="slotmain" data-act="loadslot" data-v="${id}">
+        <b>${esc(s.meta.name)}</b>
+        <span>${s.players.map((p) => p.avatar).join('')}　${status}</span>
+        <small>${T('上次玩', 'Last played')} ${when(s.meta.updated)}</small>
+      </button>
+      <div class="slotbtns">
+        <button class="btn small" data-act="renameslot" data-v="${id}" aria-label="${T('改名', 'Rename')}">✏️</button>
+        <button class="btn small" data-act="backup" data-v="${id}" aria-label="${T('存檔碼', 'Save code')}">💾</button>
+        <button class="btn small ${delArm === id ? 'warn' : ''}" data-act="delslot" data-v="${id}">${delArm === id ? T('確定刪除？', 'Delete?') : '🗑'}</button>
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="saves">
+    <div class="saveshead"><b>📂 ${T('我的存檔', 'My saves')}</b>
+      <button class="btn small" data-act="backup">📥 ${T('讀取存檔碼', 'Load code')}</button></div>
+    ${rows || `<p class="hint">${T('還沒有存檔，下面設定好按「開始遊戲」就會自動存一個新的。', 'No saves yet. Start a game below and it will be saved automatically.')}</p>`}
+  </div>`;
+}
+
 function renderSetup() {
-  const saved = loadGame();
+  const saves = listSaves();
   const rows = setup.rows.slice(0, setup.count).map((r, i) => {
     const job = JOBS.find((j) => j.id === r.jobId);
     const exp = job.tax + job.living + (job.housing ? job.housing.payment : 0) + job.liabs.reduce((a, l) => a + l.payment, 0);
@@ -132,8 +185,7 @@ function renderSetup() {
     <h1>🏢 ${T('翻身吧！社畜', 'Clock Out Forever!')}</h1>
     <p class="sub">${T('台灣版理財桌遊｜讓<b>被動收入</b>大於<b>每月支出</b>，就能翻身財務自由！',
       'A Taiwan money board game | Get your <b>passive income</b> above your <b>monthly expenses</b> and you are free!')}</p>
-    ${saved && saved.phase !== 'over' ? `<button class="btn primary wide" data-act="continue">▶ ${T(`繼續上一局（第 ${saved.round} 輪）`, `Continue last game (round ${saved.round})`)}</button>` : ''}
-    <button class="btn small" data-act="backup">💾 ${T('存檔備份／讀取存檔碼', 'Save backup / load code')}</button>
+    ${savesHTML(saves)}
     <div class="count">${T('對手', 'Mode')}
       <button class="${cpu() ? '' : 'on'}" data-act="vs" data-v="friends">👥 ${T('真人', 'People')}</button>
       <button class="${cpu() ? 'on' : ''}" data-act="vs" data-v="cpu">🤖 ${T('跟電腦玩', 'vs. computer')}</button>
@@ -569,25 +621,27 @@ let menuOpen = false;
 let backupOpen = false;
 function menuHTML() {
   return cardBox('☰', T('選單', 'Menu'), `
-    <button class="btn wide" data-act="tosetup">${T('回到開始畫面（進度會保留）', 'Back to start screen (progress is saved)')}</button>
+    <button class="btn wide" data-act="tosetup">${T('回到存檔列表（進度會保留）', 'Back to save list (progress is saved)')}</button>
     <button class="btn wide" data-act="backup">💾 ${T('備份存檔（複製存檔碼）', 'Back up save (copy save code)')}</button>
-    <button class="btn warn wide" data-act="newgame">${T('放棄這局、重新開始', 'Quit this game and start over')}</button>
+    <button class="btn warn wide" data-act="newgame">${delArm === 'cur' ? T('再按一次：刪除這局存檔', 'Tap again to delete this save') : T('放棄這局（刪除存檔）', 'Quit this game (delete save)')}</button>
     <button class="btn primary wide" data-act="closemenu">${T('繼續玩', 'Keep playing')}</button>`, '#8a5a3b');
 }
 
 // 存檔碼：整個遊戲狀態的 JSON 轉成 base64（支援中文），可以貼到別台手機或留著備份
 const toCode = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o))));
 const fromCode = (c) => JSON.parse(decodeURIComponent(escape(atob(c.replace(/\s+/g, '')))));
+// backupOpen：true = 只顯示讀取；字串 = 那個存檔的 id
 function backupHTML() {
-  const has = !!S || !!localStorage.getItem(SAVE);
-  const code = S ? toCode(S) : (localStorage.getItem(SAVE) ? toCode(JSON.parse(localStorage.getItem(SAVE))) : '');
-  return cardBox('💾', T('存檔備份', 'Save backup'), `
+  const src = S || (typeof backupOpen === 'string' ? loadSlot(backupOpen) : null);
+  const has = !!src;
+  const code = has ? toCode(src) : '';
+  return cardBox('💾', has ? `${T('存檔碼', 'Save code')}：${esc(src.meta ? src.meta.name : '')}` : T('讀取存檔碼', 'Load a save code'), `
     ${has ? `<p class="hint">${T('遊戲本來就會自動存在這個瀏覽器。怕清除瀏覽資料或換手機，就把下面的存檔碼複製起來（貼到 LINE 記事本之類的地方）。',
       'The game already autosaves in this browser. To be safe (clearing data, switching phones), copy this save code somewhere.')}</p>
     <textarea id="codeOut" class="code" readonly>${code}</textarea>
     <button class="btn primary wide" data-act="copycode">📋 ${T('複製存檔碼', 'Copy save code')}</button>` : ''}
     <h4>${T('讀取存檔碼', 'Load a save code')}</h4>
-    <p class="hint">${T('貼上之前複製的存檔碼，會取代目前的進度。', 'Paste a code you copied earlier. This replaces the current progress.')}</p>
+    <p class="hint">${T('貼上之前複製的存檔碼，會變成一個新的存檔，不會蓋掉其他存檔。', 'Paste a code you copied earlier. It becomes a new save and does not overwrite others.')}</p>
     <textarea id="codeIn" class="code" placeholder="${T('貼在這裡', 'Paste here')}"></textarea>
     <button class="btn wide" data-act="loadcode">📥 ${T('讀取', 'Load')}</button>
     <button class="btn wide" data-act="closebackup">${T('關閉', 'Close')}</button>`, '#8a5a3b');
@@ -692,9 +746,18 @@ async function botLoop() {
   }
 }
 
+function openSave(s) {
+  if (!s) return;
+  botRun++;
+  S = s; view = S.cur; overClosed = false; sheet = null; ringView = null; stockQty = 1; delArm = null;
+  commit.last = S.phase === 'over' || !!(S.pending && S.pending.type === 'promote'); // 讀檔不要重放撒花
+  lastChange = Date.now(); render(); botLoop();
+}
+
 function startGame() {
   const rows = setup.rows.slice(0, setup.count);
   S = G.newGame(rows.map((r, i) => ({ ...r, bot: isBotRow(i), name: r.name.trim() || T(`玩家${i + 1}`, `Player ${i + 1}`) })), { roundLimit: setup.limit || 0 });
+  S.meta = newMeta();
   ringView = null;
   G.startTurn(S);
   view = 0; overClosed = false; sheet = null;
@@ -725,7 +788,19 @@ const actions = {
   buyouter: () => { if (G.buyOuter(S)) { Snd.play(S.pending && S.pending.icon === '🚀' ? 'buy' : 'bad'); commit(); } },
   mute: () => { Snd.toggleMute(); render(); },
   lang: () => { setLang(lang === 'en' ? 'zh' : 'en'); render(); },
-  continue: () => { S = loadGame(); view = S.cur; overClosed = false; lastChange = Date.now(); render(); botLoop(); },
+  loadslot: (el) => openSave(loadSlot(el.dataset.v)),
+  renameslot: (el) => {
+    const s = loadSlot(el.dataset.v);
+    if (!s) return;
+    const name = prompt(T('存檔名稱', 'Save name'), s.meta.name);
+    if (name && name.trim()) { s.meta.name = name.trim().slice(0, 20); writeSlot(s); }
+    delArm = null; render();
+  },
+  delslot: (el) => {
+    const id = el.dataset.v;
+    if (delArm === id) { delSlot(id); delArm = null; } else delArm = id;
+    render();
+  },
   help: (el) => { help = el.dataset.k; renderModal(); },
   closehelp: () => { help = null; renderModal(); },
   view: (el) => { view = +el.dataset.v; render(); },
@@ -736,7 +811,7 @@ const actions = {
   ack: () => { G.ackInfo(S); commit(); },
   deal: (el) => { stockQty = 1; G.chooseDeal(S, el.dataset.v); Snd.play('card'); commit(); },
   qtyset: (el) => { stockQty = Math.max(1, +el.dataset.v); render(); },
-  backup: () => { menuOpen = false; backupOpen = true; renderModal(); },
+  backup: (el) => { menuOpen = false; delArm = null; backupOpen = el.dataset.v || true; renderModal(); },
   closebackup: () => { backupOpen = false; render(); },
   copycode: () => {
     const ta = document.getElementById('codeOut');
@@ -750,10 +825,10 @@ const actions = {
     try { s = fromCode(ta.value); } catch (e) { s = null; }
     if (!s || !Array.isArray(s.players)) { ta.classList.add('bad'); return; }
     botRun++;
-    localStorage.setItem(SAVE, JSON.stringify(s));
+    s.meta = newMeta(s.meta && s.meta.name); // 匯入成新的存檔
+    if (!writeSlot(s)) { ta.classList.add('bad'); return; }
     backupOpen = false;
-    S = loadGame(); view = S.cur; overClosed = false; sheet = null; lastChange = Date.now();
-    render(); botLoop();
+    openSave(fixSave(s));
   },
   buystock: (el) => { if (G.buyStock(S, stockQty, !!el.dataset.loan)) { Snd.play('buy'); commit(); } },
   buydeal: (el) => { if (G.buyDeal(S, !!el.dataset.loan)) { Snd.play('buy'); commit(); } },
@@ -775,9 +850,12 @@ const actions = {
   sellstock: (el) => { G.sellStock(S, el.dataset.sym, +el.dataset.v); commit(); },
   showover: () => { overClosed = false; render(); },
   closeover: () => { overClosed = true; render(); },
-  newgame: () => { botRun++; menuOpen = false; localStorage.removeItem(SAVE); S = null; render(); },
-  menu: () => { sheet = null; menuOpen = true; renderModal(); },
-  closemenu: () => { menuOpen = false; render(); },
+  newgame: () => {
+    if (delArm !== 'cur') { delArm = 'cur'; renderModal(); return; }
+    botRun++; menuOpen = false; delArm = null; delSlot(S.meta.id); S = null; render();
+  },
+  menu: () => { sheet = null; delArm = null; menuOpen = true; renderModal(); },
+  closemenu: () => { menuOpen = false; delArm = null; render(); },
   tosetup: () => { botRun++; menuOpen = false; save(); S = null; render(); },
 };
 
