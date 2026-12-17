@@ -25,6 +25,7 @@ let confetti = 0;        // 撒花的時間戳
 const BOT_MS = 1300;     // 電腦每個動作之間停多久（讓人看得到卡片）
 let botRun = 0;          // 目前這個電腦迴圈的編號（重新開始時舊迴圈會自己停）
 let lastChange = 0;      // 畫面最後一次變動的時間
+const LIMITS = [0, 30, 40, 50]; // 回合上限選項
 let setup = loadSetup();
 
 // ── 名詞解釋（函式：切換語言後重新產生）──────────────────
@@ -69,7 +70,7 @@ function loadGame() {
 function loadSetup() {
   try {
     const x = JSON.parse(localStorage.getItem('fanshen-setup'));
-    if (x && x.rows) { delete x.practice; x.vs = x.vs || 'friends'; return x; }
+    if (x && x.rows) { delete x.practice; x.vs = x.vs || 'friends'; if (!LIMITS.includes(x.limit)) x.limit = 0; return x; }
   } catch (e) {}
   return {
     count: 2, limit: 0, vs: 'friends',
@@ -143,7 +144,7 @@ function renderSetup() {
     ${cpu() ? `<p class="hint">${T('第一位是你，其他由電腦操作；電腦的頭像、職業也可以改。', 'The first seat is you; the computer plays the rest. You can change their avatars and jobs too.')}</p>` : ''}
     <div class="prows">${rows}</div>
     <div class="count">${T('回合上限', 'Round limit')} ${q('score')}
-      ${[0, 15, 20, 30].map((n) => `<button class="${n === (setup.limit || 0) ? 'on' : ''}" data-act="limit" data-v="${n}">${n ? T(`${n} 輪`, `${n}`) : T('不限', 'None')}</button>`).join('')}
+      ${LIMITS.map((n) => `<button class="${n === (setup.limit || 0) ? 'on' : ''}" data-act="limit" data-v="${n}">${n ? T(`${n} 輪`, `${n}`) : T('不限', 'None')}</button>`).join('')}
     </div>
     <button class="btn primary wide" data-act="start">${T('開始遊戲', 'Start game')}</button>
     <details class="rules"><summary>${T('怎麼玩？', 'How to play')}</summary>
