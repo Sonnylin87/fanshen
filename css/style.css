@@ -99,7 +99,8 @@ input, select { font: inherit; }
   border: 2px solid var(--line); background: #fff; border-radius: 12px; padding: 6px 10px;
   border-left: 6px solid var(--c); text-align: left;
 }
-.chip small { display: block; color: var(--muted); font-size: 12px; }
+.chip { max-width: 100%; min-width: 0; }
+.chip small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .chip.on { border-color: var(--c); box-shadow: 0 2px 6px #0002; }
 .chip.cur { font-weight: 700; }
 .chip.outp { opacity: .45; text-decoration: line-through; }

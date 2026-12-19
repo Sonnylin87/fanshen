@@ -1,7 +1,7 @@
 // 電腦玩家：每次呼叫做「一個」決定。跟電腦玩（ui.js）和平衡模擬（tools/sim.js）共用。
 // 只有 p.bot 為 true 的玩家才由這裡決定。
-import * as G from './game.js';
-import { STOCKS, LOAN_UNIT, DREAMS } from './cards.js';
+import * as G from './game.js?v=13';
+import { STOCKS, LOAN_UNIT, DREAMS } from './cards.js?v=13';
 
 // 回傳 'roll' 表示輪到擲骰（讓畫面播動畫再呼叫 G.roll），'over' 表示結束，其他情況已經做完一個動作
 export function botStep(s) {

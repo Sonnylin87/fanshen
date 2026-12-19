@@ -1,11 +1,11 @@
-import * as G from './game.js';
+import * as G from './game.js?v=13';
 import {
   JOBS, STOCKS, SQUARE_INFO, INNER_BOARD, COLORS, AVATARS, LOAN_UNIT, LOAN_PAY, LOAN_CAP_MONTHS,
   OUTER_BOARD, OUTER_INFO, DREAMS, OUTER_DEALS, OUTER_GOAL, OUTER_RENT,
-} from './cards.js';
-import * as Snd from './sound.js';
-import { T, L, lang, setLang } from './i18n.js';
-import { botStep, botMarket } from './bot.js';
+} from './cards.js?v=13';
+import * as Snd from './sound.js?v=13';
+import { T, L, lang, setLang } from './i18n.js?v=13';
+import { botStep, botMarket } from './bot.js?v=13';
 
 const OLD_SAVE = 'fanshen-save-v1'; // 舊版只有一個存檔
 const SLOT = 'fanshen-slot-';       // 新版：每一局一個存檔（像 Minecraft 的世界列表）

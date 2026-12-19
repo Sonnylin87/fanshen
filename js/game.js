@@ -3,8 +3,8 @@ import {
   JOBS, STOCKS, SMALL, BIG, DOODAD, MARKET, LIFE, INNER_BOARD,
   LOAN_UNIT, LOAN_PAY, LOAN_CAP_MONTHS, MAX_CHILDREN,
   OUTER_BOARD, OUTER_DEALS, RISKS, DREAMS, OUTER_GOAL, OUTER_RENT,
-} from './cards.js';
-import { tx, zh as Z, en as E } from './i18n.js';
+} from './cards.js?v=13';
+import { tx, zh as Z, en as E } from './i18n.js?v=13';
 
 export const DECKS = { small: SMALL, big: BIG, doodad: DOODAD, market: MARKET, life: LIFE, outer: OUTER_DEALS, risk: RISKS };
 const UNEMPLOY_CAP = 27470;
