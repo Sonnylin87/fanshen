@@ -9,7 +9,15 @@ import { tx, zh as Z, en as E } from './i18n.js';
 export const DECKS = { small: SMALL, big: BIG, doodad: DOODAD, market: MARKET, life: LIFE, outer: OUTER_DEALS, risk: RISKS };
 const UNEMPLOY_CAP = 27470;
 
-const fmt = (n) => (n < 0 ? '-' : '') + 'NT$' + Math.abs(Math.round(n)).toLocaleString('en-US');
+// 超過一兆改用科學記號（不然玩太久數字會長到撐爆畫面）
+const SUP = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+const fmt = (n) => {
+  const sgn = n < 0 ? '-' : '', a = Math.abs(n);
+  if (!Number.isFinite(a)) return sgn + 'NT$∞';
+  if (a < 1e12) return sgn + 'NT$' + Math.round(a).toLocaleString('en-US');
+  const [m, e] = a.toExponential(2).split('e');
+  return `${sgn}NT$${m}×10${[...String(+e)].map((d) => SUP[d]).join('')}`;
+};
 export { fmt };
 
 function shuffle(a) {

@@ -283,10 +283,16 @@ function centerHTML() {
 // 報表的每一行收入／支出：[名稱 HTML, 金額]
 function incomeItems(p) {
   const rows = [[T('薪水', 'Salary'), p.salary]];
+  // 同名的資產合併成一行（例如「二房東分租 ×6」），不然買很多間時清單會超長
+  const groups = new Map();
   for (const a of p.assets) {
     const v = G.assetCf(S, a);
-    if (v) rows.push([`${Le(G.assetName(a))}${a.type === 'stock' ? ` ×${a.qty}` : ''}`, v]);
+    if (!v) continue;
+    const name = Le(G.assetName(a));
+    const g = groups.get(name) || { n: 0, v: 0, stock: a.type === 'stock' ? a.qty : 0 };
+    g.n++; g.v += v; groups.set(name, g);
   }
+  for (const [name, g] of groups) rows.push([`${name}${g.stock ? ` ×${g.stock}` : g.n > 1 ? ` ×${g.n}` : ''}`, g.v]);
   return rows;
 }
 function expenseItems(p) {
@@ -325,7 +331,7 @@ function statementHTML(p) {
     <div class="stmt-head"><span class="av">${p.avatar}</span><b>${esc(p.name)}</b><span class="job">${jobOf(p).emoji} ${jobName(p)}</span>
       ${p.out ? `<span class="tag out">${T('已破產', 'Bankrupt')}</span>` : ''}${p.skip ? `<span class="tag">${T('失業中', 'Unemployed')} ${p.skip}</span>` : ''}</div>
     <div class="kpis">
-      <div class="kpi"><span>${T('現金', 'Cash')}</span><b>${fmt(p.cash)}</b></div>
+      <div class="kpi"><span>${T('現金', 'Cash')}</span><b class="${fmt(p.cash).length > 11 ? 'long' : ''}">${fmt(p.cash)}</b></div>
       <div class="kpi"><span>${T('每月現金流', 'Monthly cash flow')} ${q('cashflow')}</span><b class="${cf >= 0 ? 'up' : 'down'}">${sign(cf)}</b></div>
     </div>
     ${p.ring === 'outer' ? outerGoalHTML(p) : `<div class="progress">

@@ -114,7 +114,9 @@ input, select { font: inherit; }
 .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
 .kpi { background: var(--bg); border-radius: 12px; padding: 8px 10px; }
 .kpi span { display: block; font-size: 13px; color: var(--muted); }
-.kpi b { font-size: 20px; }
+.kpi { min-width: 0; }
+.kpi b { font-size: 20px; overflow-wrap: break-word; }
+.kpi b.long { font-size: 16px; }
 .progress { margin-bottom: 10px; }
 .plabel { font-size: 13px; color: var(--muted); display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
 .bar { height: 12px; background: #eee; border-radius: 8px; overflow: hidden; margin-top: 4px; }
